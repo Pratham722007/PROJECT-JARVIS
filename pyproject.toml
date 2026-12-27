@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis-assistant"
+version = "0.1.0"
+description = "Free, local-first Windows AI desktop voice assistant foundation (Phase 1)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = {text = "Personal / Local Development"}
+authors = [
+    {name = "PROJECT JARVIS Maintainer"}
+]
+dependencies = [
+    "psutil>=5.9.0,<8.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0,<10.0.0",
+    "ruff>=0.4.0",
+]
+
+[project.scripts]
+jarvis = "jarvis.interfaces.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "live: optional tests that talk to a live local Ollama server (skipped by default)",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

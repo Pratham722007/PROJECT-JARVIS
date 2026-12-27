@@ -1,0 +1,4 @@
+# Runtime dependencies for PROJECT JARVIS (Phase 1)
+# Keep minimal and free/open-source. Standard library handles TOML (tomllib),
+# HTTP (http.client / urllib), logging, dataclasses, and regex.
+psutil>=5.9.0,<8.0.0

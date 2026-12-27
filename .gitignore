@@ -1,0 +1,84 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache and bytecode
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Logs (keep placeholder)
+*.log
+*.log.*
+logs/*
+!logs/.gitkeep
+
+# Local environment overrides and secrets
+.env
+.env.*
+!.env.example
+config/local.toml
+*.pem
+*.key
+
+# Testing and tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Packaging artifacts
+build/
+dist/
+*.egg-info/
+*.whl
+pip-wheel-metadata/
+
+# Runtime data and benchmark outputs (keep placeholders)
+data/*
+!data/.gitkeep
+benchmarks/*
+!benchmarks/.gitkeep
+
+# Large model, audio, and local database files
+models/
+*.gguf
+*.onnx
+*.bin
+*.pt
+*.pth
+*.safetensors
+*.ckpt
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.ogg
+*.opus
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# Editor / IDE / OS temporary files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+*.swp
+*.swo
+*.tmp
+*.temp
+*.bak
+*.orig
+*.pid

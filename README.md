@@ -1,0 +1,104 @@
+# Project JARVIS: free local voice assistant research
+
+Status: research and proposed design, not an implemented assistant. This README collects free-to-read references and a practical path for a Windows voice assistant that answers questions, switches apps or tabs, and carries out bounded tasks in applications.
+
+## Goal and constraints
+
+The first version should listen on push-to-talk, transcribe speech, answer with a local language model, speak the answer, and run a small set of explicit desktop or browser actions. A movie-level JARVIS is a long-term goal, not a realistic first milestone. No paid API or subscription is required by the proposed local path.
+
+Local operation still needs a microphone, speakers, Windows, storage, RAM and compute. Models and voices must be downloaded once; web tasks need network access. Latency and accuracy depend on hardware, model size, language, noise and task. Check each model and voice license separately. Nothing has been installed or tested here.
+
+## Proposed architecture
+
+Microphone and push-to-talk -> voice activity detection -> local speech-to-text -> local LLM -> either a spoken answer or a structured tool request -> policy and approval gate -> desktop or browser adapter -> result -> spoken response. Keep transcription, reasoning, execution and speech output as replaceable modules.
+
+## Core free components
+
+Speech-to-text: whisper.cpp is an MIT-licensed local Whisper port. Start with a small model, then measure on the user's accent and languages: https://github.com/ggml-org/whisper.cpp. Voice activity detection: Silero VAD detects speech boundaries, not a wake word: https://github.com/snakers4/silero-vad.
+
+Local language model: Ollama runs models locally on Windows and exposes a local API; tool calling lets a model propose structured calls, which the application must validate and execute. Choose a small model that fits available RAM or VRAM, supports tools well enough, and has suitable license terms. Local inference need not use a paid cloud API. Windows requirements and model support vary: https://docs.ollama.com/windows and https://docs.ollama.com/capabilities/tool-calling.
+
+Speech output: Piper is a local neural text-to-speech engine. The current project is GPL-3.0, and individual voice assets can have their own terms. Test intelligibility and latency before choosing a voice: https://github.com/OHF-Voice/piper1-gpl.
+
+Windows actions: pywinauto supports Win32 and Microsoft UI Automation (UIA). Prefer stable accessible controls to coordinates; not all apps expose them. A focused app's shortcut may suffice for tab switching. Sources: https://pywinauto.readthedocs.io/en/latest/getting_started.html and https://learn.microsoft.com/en-us/windows/win32/winauto/entry-uiauto-win32.
+
+Browser actions: Playwright drives pages using locators. Prefer role or label locators; it does not automatically control every existing browser session. See https://playwright.dev/python/docs/intro and https://playwright.dev/python/docs/locators.
+
+Optional wake word: start with push-to-talk to limit accidental activation. openWakeWord is an option later; its code is Apache-2.0, but included pretrained models are CC BY-NC-SA 4.0. Check model terms and false activations: https://github.com/dscripka/openWakeWord.
+
+## Similar projects to study
+
+https://github.com/Badal2706/voice-ai-assistant is a small MIT example combining Faster Whisper, Ollama and pyttsx3 for voice-to-voice interaction. It is illustrative, not vetted here as an app-control solution.
+
+https://github.com/openinterpreter/openinterpreter is an Apache-2.0 coding-agent reference, not a complete voice JARVIS. It can use open models, but some provider options cost money; study local configuration and review its execution risks rather than assuming every setup is free.
+
+## Suggested build roadmap
+
+First, inventory Windows version, RAM/VRAM, disk space, microphone and speaker; select compatible local models and voices. Download only from official sources after checking their requirements and licenses. Build push-to-talk transcription with a visible transcript and cancel control; test quiet speech, accents and background noise.
+
+Next, connect the transcript to the local LLM and Piper for a spoken answer. Show text as well as audio, support interruption, and measure time to transcript, first answer and speech on this PC. Keep the local runtime separate from any optional online search.
+
+Then add a small allowlist of structured actions, such as focus a named app and switch to the next tab. Validate arguments, resolve the intended window, check focus before and after the action, and report failure instead of guessing. Add browser actions separately and test them in a disposable page.
+
+Finally, test misheard commands, wrong focus, unavailable apps, interrupted speech and model errors. Measure transcription accuracy, task success and end-to-end latency on representative requests. Ask for clarification on ambiguity and approval before sending, deleting, purchasing or changing settings; never give the model unrestricted shell access. Treat webpage content as untrusted data, minimize retained audio and logs, and provide an obvious stop control.
+
+---
+
+## Phase 1 implementation (v0.1.0)
+
+Status: **Phase 1 development foundation implemented** inside this existing `PROJECT-JARVIS` repository. Budget remains **₹0** (100% free, local-first, no paid APIs or cloud fallbacks).
+
+### What works now (Phase 1)
+- Isolated Python **3.12.10** virtual environment at `.venv/` with minimal dependencies (`psutil` runtime; `pytest`, `ruff`, `setuptools` dev).
+- Centralized, validated TOML configuration (`config/default.toml`, optional gitignored `config/local.toml`, `JARVIS_*` env vars, CLI precedence).
+- Rotating privacy-safe logging (`logs/jarvis.log`, conversation content excluded by default).
+- Hardware, RAM, disk, Python, and Ollama diagnostics (`--doctor`, `--doctor --json`, `/doctor`, `scripts/doctor.py`).
+- Conservative RAM policy and single-request concurrency guard (`InferenceGuard`) preventing heavy paging on low available memory.
+- Local-only Ollama HTTP client (`127.0.0.1:11434`, no auto-downloads, streaming + cancellation + explicit unload).
+- Deterministic command router (`CommandRouter`) with **simulation-only** output, independent payload validator (`CommandValidator`), and fail-closed security policy (`SecurityPolicy`).
+- Lightweight terminal CLI (`main.py`, `run_jarvis.bat`, `python -m jarvis`) with slash commands (`/help`, `/status`, `/doctor`, `/models`, `/memory`, `/config`, `/clear`, `/reset`, `/unload`, `/benchmark`, `/version`, `/exit`).
+- Repeatable benchmarking script (`scripts/benchmark.py`) and **87 offline automated unit tests** (`pytest`).
+
+### Intentionally excluded in Phase 1
+Microphone capture, push-to-talk audio, Whisper/Piper installation, spoken output, wake words, real desktop/browser automation, shell execution, persistent memory, GUI, and cloud inference.
+
+### Quick start
+
+1. **Setup (already completed in this workspace):**
+   ```powershell
+   .\scripts\setup.ps1
+   ```
+2. **Launch JARVIS CLI:**
+   ```powershell
+   .\run_jarvis.bat
+   ```
+   (or `.\.venv\Scripts\python.exe main.py`)
+3. **Common CLI commands:**
+   ```powershell
+   .\.venv\Scripts\python.exe main.py --doctor
+   .\.venv\Scripts\python.exe main.py --doctor --json
+   .\.venv\Scripts\python.exe main.py --simulate "Switch to Chrome"
+   .\.venv\Scripts\python.exe main.py --ask "What is artificial intelligence?"
+   .\.venv\Scripts\python.exe main.py --benchmark
+   .\.venv\Scripts\python.exe main.py --version
+   ```
+4. **Diagnostics, tests, and benchmarks:**
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\check_ollama.py
+   .\.venv\Scripts\python.exe -m pytest -v
+   .\.venv\Scripts\python.exe scripts\benchmark.py
+   .\.venv\Scripts\python.exe scripts\benchmark.py --live
+   ```
+
+### Documentation index
+- [AGENTS.md](AGENTS.md) — context and rules for future AI coding assistants
+- [ROADMAP.md](ROADMAP.md) — phased plan from Phase 0 to Phase 9
+- [CHANGELOG.md](CHANGELOG.md) — version history starting at `0.1.0`
+- [docs/architecture.md](docs/architecture.md) — modules, request flow, and future extension points
+- [docs/installation.md](docs/installation.md) — setup and launch instructions
+- [docs/hardware.md](docs/hardware.md) — verified laptop specifications and runtime inventory
+- [docs/benchmark_results.md](docs/benchmark_results.md) — historical vs. new Phase 1 measurements
+- [docs/security.md](docs/security.md) — trust boundaries, simulation mode, and privacy guarantees
+- [docs/dependencies.md](docs/dependencies.md) — installed packages, purposes, and licenses
+- [docs/troubleshooting.md](docs/troubleshooting.md) — common errors and fixes
+- [docs/phase_1_report.md](docs/phase_1_report.md) — full Phase 1 completion report

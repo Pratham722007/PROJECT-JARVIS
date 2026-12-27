@@ -1,0 +1,267 @@
+"""Comprehensive health check / doctor report for JARVIS."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from jarvis import __version__
+from jarvis.ai.base import AIProvider
+from jarvis.ai.ollama_client import OllamaClient
+from jarvis.core.config import JarvisConfig
+from jarvis.core.exceptions import OllamaError
+from jarvis.core.types import DiagnosticCheck, DiagnosticStatus, MemoryStatus
+from jarvis.diagnostics.system_info import collect_system_info
+
+
+def run_diagnostics(
+    config: JarvisConfig,
+    *,
+    ai_provider: AIProvider | None = None,
+) -> list[DiagnosticCheck]:
+    """Run non-destructive diagnostics without downloading or loading any model."""
+    info = collect_system_info(config.project_root, config.performance)
+    checks: list[DiagnosticCheck] = []
+
+    checks.append(
+        DiagnosticCheck(
+            name="JARVIS version",
+            status=DiagnosticStatus.OK,
+            value=f"{config.application.name} v{__version__}",
+            detail=f"Environment: {config.application.environment}",
+        )
+    )
+
+    checks.append(
+        DiagnosticCheck(
+            name="Operating system",
+            status=DiagnosticStatus.OK,
+            value=str(info["os"]),
+            detail=f"Architecture: {info['architecture']}",
+        )
+    )
+
+    py_status = DiagnosticStatus.OK if info["in_venv"] else DiagnosticStatus.WARNING
+    py_detail = (
+        f"Executable: {info['python_executable']}"
+        if info["in_venv"]
+        else f"Not running inside a virtual environment ({info['python_executable']})"
+    )
+    checks.append(
+        DiagnosticCheck(
+            name="Python runtime",
+            status=py_status,
+            value=f"Python {info['python_version']}",
+            detail=py_detail,
+        )
+    )
+
+    phys = info["cpu_physical_cores"]
+    logi = info["cpu_logical_processors"]
+    cpu_val = f"{phys} physical / {logi} logical cores" if phys else f"{logi} logical processors"
+    checks.append(
+        DiagnosticCheck(
+            name="CPU",
+            status=DiagnosticStatus.OK,
+            value=cpu_val,
+            detail="CPU-only inference mode (no CUDA required)",
+        )
+    )
+
+    mem = info["memory"]
+    mem_state = mem["status"]
+    if mem_state == MemoryStatus.NORMAL.value:
+        mem_diag_status = DiagnosticStatus.OK
+    elif mem_state in {MemoryStatus.MONITOR.value, MemoryStatus.WARNING.value}:
+        mem_diag_status = DiagnosticStatus.WARNING
+    elif mem_state == MemoryStatus.CRITICAL.value:
+        mem_diag_status = DiagnosticStatus.WARNING
+    else:
+        mem_diag_status = DiagnosticStatus.UNAVAILABLE
+
+    mem_detail = f"Policy state: {mem_state}"
+    if mem_state == MemoryStatus.CRITICAL.value:
+        mem_detail += " (cold model loading paused to avoid heavy paging)"
+    elif mem_state == MemoryStatus.WARNING.value:
+        mem_detail += " (low free RAM; cold model loading paused)"
+
+    checks.append(
+        DiagnosticCheck(
+            name="System memory (RAM)",
+            status=mem_diag_status,
+            value=(
+                f"{mem['available_gib']:.2f} GiB free / {mem['total_gib']:.2f} GiB total "
+                f"({mem['used_percent']:.1f}% used)"
+            ),
+            detail=mem_detail,
+        )
+    )
+
+    disk = info["project_disk"]
+    disk_status = DiagnosticStatus.OK if disk["free_gib"] >= 5.0 else DiagnosticStatus.WARNING
+    checks.append(
+        DiagnosticCheck(
+            name="Project disk space",
+            status=disk_status,
+            value=f"{disk['free_gib']:.2f} GiB free / {disk['total_gib']:.2f} GiB total",
+            detail="Drive hosting the PROJECT-JARVIS workspace",
+        )
+    )
+
+    checks.append(
+        DiagnosticCheck(
+            name="Ollama installation",
+            status=DiagnosticStatus.OK if info["ollama_installed"] else DiagnosticStatus.ERROR,
+            value="Installed" if info["ollama_installed"] else "Not found",
+            detail=str(info["ollama_path"] or "Install from https://ollama.com/"),
+        )
+    )
+
+    client = ai_provider if ai_provider is not None else OllamaClient(config.ollama)
+    ollama_online = False
+    try:
+        version = client.get_version()
+        ollama_online = True
+        checks.append(
+            DiagnosticCheck(
+                name="Ollama server",
+                status=DiagnosticStatus.OK,
+                value=f"Reachable (v{version})",
+                detail=f"Endpoint: {config.ollama.base_url} (loopback only)",
+            )
+        )
+    except OllamaError as exc:
+        checks.append(
+            DiagnosticCheck(
+                name="Ollama server",
+                status=DiagnosticStatus.UNAVAILABLE,
+                value="Offline / unreachable",
+                detail=str(exc),
+            )
+        )
+
+    if ollama_online:
+        try:
+            models = client.list_models()
+            model_names = [m.name for m in models]
+            exists = any(
+                m.name.lower() == config.ollama.model.lower()
+                for m in models
+            )
+            checks.append(
+                DiagnosticCheck(
+                    name="Selected model",
+                    status=DiagnosticStatus.OK if exists else DiagnosticStatus.ERROR,
+                    value=config.ollama.model,
+                    detail=(
+                        f"Installed locally (total installed: {len(model_names)})"
+                        if exists
+                        else f"Missing locally. Installed: {', '.join(model_names) or 'none'}"
+                    ),
+                )
+            )
+            running = client.list_running_models()
+            loaded = any(r.name.lower() == config.ollama.model.lower() for r in running)
+            checks.append(
+                DiagnosticCheck(
+                    name="Model load state",
+                    status=DiagnosticStatus.OK,
+                    value="Loaded in memory" if loaded else "Not currently loaded",
+                    detail=(
+                        "Warm requests available without cold load"
+                        if loaded
+                        else "On-demand only (preload_model = false)"
+                    ),
+                )
+            )
+        except OllamaError as exc:
+            checks.append(
+                DiagnosticCheck(
+                    name="Selected model",
+                    status=DiagnosticStatus.WARNING,
+                    value=config.ollama.model,
+                    detail=f"Could not query installed models: {exc}",
+                )
+            )
+    else:
+        checks.append(
+            DiagnosticCheck(
+                name="Selected model",
+                status=DiagnosticStatus.UNAVAILABLE,
+                value=config.ollama.model,
+                detail="Cannot verify while Ollama server is offline (no auto-download performed).",
+            )
+        )
+
+    checks.append(
+        DiagnosticCheck(
+            name="Inference settings",
+            status=DiagnosticStatus.OK,
+            value=(
+                f"ctx={config.ollama.context_length}, temp={config.ollama.temperature}, "
+                f"max_tokens={config.ollama.max_tokens}, thinking={config.ollama.thinking}, "
+                f"stream={config.ollama.stream}"
+            ),
+            detail=f"keep_alive={config.ollama.keep_alive}, local-only=True",
+        )
+    )
+
+    checks.append(
+        DiagnosticCheck(
+            name="Desktop automation",
+            status=DiagnosticStatus.DISABLED,
+            value="Disabled (simulation only)" if config.automation.dry_run else "Error",
+            detail=(
+                f"enabled={config.automation.enabled}, "
+                f"allow_shell={config.automation.allow_shell}"
+            ),
+        )
+    )
+
+    checks.append(
+        DiagnosticCheck(
+            name="Voice I/O (Phase 2/4)",
+            status=DiagnosticStatus.DISABLED,
+            value="Disabled",
+            detail=(
+                "Optional tools on PATH: "
+                + ", ".join(
+                    f"{name}={'yes' if found else 'no'}"
+                    for name, found in info["optional_tools"].items()
+                )
+            ),
+        )
+    )
+
+    checks.append(
+        DiagnosticCheck(
+            name="Privacy / cloud mode",
+            status=DiagnosticStatus.OK,
+            value="Local-only (no cloud inference, no telemetry)",
+            detail=(
+                f"store_audio={config.privacy.store_audio}, "
+                f"store_conversations={config.privacy.store_conversations}"
+            ),
+        )
+    )
+
+    return checks
+
+
+def report_to_dict(checks: list[DiagnosticCheck]) -> dict[str, Any]:
+    """Convert diagnostic checks into a JSON-serializable summary dictionary."""
+    has_error = any(c.status == DiagnosticStatus.ERROR for c in checks)
+    return {
+        "healthy": not has_error,
+        "checks": [c.to_dict() for c in checks],
+    }
+
+
+def format_report_text(checks: list[DiagnosticCheck]) -> str:
+    """Format diagnostic checks for clean terminal display."""
+    lines = ["JARVIS System Diagnostics", "=" * 25]
+    for check in checks:
+        tag = f"[{check.status.value}]"
+        lines.append(f"{tag:<13} {check.name}: {check.value}")
+        if check.detail:
+            lines.append(f"{'':<13}   {check.detail}")
+    return "\n".join(lines)

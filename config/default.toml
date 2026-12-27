@@ -1,0 +1,60 @@
+# JARVIS default configuration (Phase 1)
+# Override locally via config/local.toml (gitignored), JARVIS_* environment variables,
+# or CLI flags. Priority: CLI flags > environment variables > local.toml > default.toml.
+
+[application]
+name = "JARVIS"
+version = "0.1.0"
+environment = "development"
+debug = false
+
+[ollama]
+base_url = "http://127.0.0.1:11434"
+model = "qwen3.5:4b"
+context_length = 2048
+temperature = 0.0
+max_tokens = 128
+thinking = false
+stream = true
+connect_timeout_seconds = 5
+request_timeout_seconds = 120
+keep_alive = "2m"
+
+[performance]
+monitor_resources = true
+memory_monitor_mb = 5120
+memory_warning_mb = 4096
+memory_critical_mb = 2048
+maximum_parallel_requests = 1
+preload_model = false
+max_history_messages = 10
+
+[speech]
+# Reserved for Phase 2 (whisper.cpp) and Phase 4 (Windows TTS / Piper)
+enabled = false
+recognition_engine = "whisper.cpp"
+recognition_model = "base"
+synthesis_engine = "windows"
+voice = "Microsoft David Desktop"
+push_to_talk = true
+wake_word_enabled = false
+
+[automation]
+# Real desktop automation MUST remain disabled in Phase 1
+enabled = false
+dry_run = true
+allow_shell = false
+require_confirmation = true
+
+[privacy]
+store_audio = false
+store_conversations = false
+allow_cloud_inference = false
+telemetry = false
+
+[logging]
+level = "INFO"
+log_to_file = true
+log_conversation_content = false
+max_file_size_mb = 5
+backup_count = 3

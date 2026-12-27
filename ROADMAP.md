@@ -1,0 +1,16 @@
+# PROJECT JARVIS Roadmap
+
+All phases remain free (₹0), offline-first, and validated incrementally on existing laptop hardware.
+
+| Phase | Scope | Status |
+| :--- | :--- | :--- |
+| **Phase 0** | Research, hardware inspection, and initial local AI benchmarking | Complete |
+| **Phase 1** | Development foundation, `.venv`, config, logging, diagnostics, local Ollama client, text CLI, deterministic simulation router, security policy, benchmarks, tests, and docs | **Complete (v0.1.0)** |
+| **Phase 2** | Push-to-talk microphone capture, Silero VAD, and local speech-to-text (`whisper.cpp`) | Planned |
+| **Phase 3** | Full conversational integration, context trimming, streaming polish, and latency optimization | Planned |
+| **Phase 4** | Local text-to-speech (Windows David/Hazel/Zira first, then Piper evaluation) and interruptible playback | Planned |
+| **Phase 5** | Approved Windows application opening/focusing and browser tab switching (`pywinauto` / UIA) | Planned |
+| **Phase 6** | Bounded browser automation (Playwright) and validated multi-step tasks | Planned |
+| **Phase 7** | Optional wake-word detection (`openWakeWord`) and low-resource background operation | Planned |
+| **Phase 8** | Performance tuning, reliability, security hardening, and error recovery | Planned |
+| **Phase 9** | Optional lightweight GUI, personalization, optional local memory, and modular skills | Planned |

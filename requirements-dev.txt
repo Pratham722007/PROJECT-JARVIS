@@ -1,0 +1,4 @@
+# Development and testing dependencies for PROJECT JARVIS (Phase 1)
+-r requirements.txt
+pytest>=8.0.0,<10.0.0
+ruff>=0.4.0

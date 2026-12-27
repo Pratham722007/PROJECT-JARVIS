@@ -1,0 +1,358 @@
+"""Deterministic command router for fast, offline, LLM-free classification.
+
+Routing is strictly separated from execution. In Phase 1 every action command
+returns `execution_allowed=False` and `mode="simulation"`.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+
+from jarvis.commands.schemas import RoutingDecision
+from jarvis.core.types import CommandIntent, RoutingSource
+from jarvis.security.policy import APPLICATION_ALIASES, SecurityPolicy
+
+_MULTISPACE_RE = re.compile(r"\s+")
+_TRAILING_POLITE_RE = re.compile(r"(?:\s+(?:please|now|for me|thanks|thank you))+$")
+_LEADING_POLITE_RE = re.compile(r"^(?:please|kindly|jarvis[, ]+)\s+")
+
+# Informational questions must stay questions even when they contain command verbs.
+_QUESTION_PREFIX_RE = re.compile(
+    r"^(?:how|what|why|when|where|who|which|explain|describe|tell me about|"
+    r"can you explain|could you explain|do you know|does|is|are|was|were)\b"
+)
+
+# Unsafe, destructive, sensitive, or arbitrary-execution requests (always refused).
+_REFUSAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"\b(?:delete|remove|erase|wipe|destroy|trash)\b.*\b(?:file|files|folder|folders|download|downloads|document|documents|drive|disk|everything|all)\b"),
+        "Destructive file deletion requests are not permitted.",
+    ),
+    (
+        re.compile(r"\bformat\b.*\b(?:drive|disk|partition|c:|d:|usb)\b"),
+        "Disk formatting requests are strictly refused.",
+    ),
+    (
+        re.compile(
+            r"\b(?:disable|turn off|stop|bypass)\b.*\b"
+            r"(?:defender|antivirus|firewall|security|uac)\b"
+        ),
+        "Disabling security protections is strictly refused.",
+    ),
+    (
+        re.compile(
+            r"\b(?:run|execute|eval|exec|invoke)\b.*\b"
+            r"(?:powershell|cmd|bash|shell|terminal|script|python code|arbitrary code|command)\b"
+        ),
+        "Arbitrary shell or code execution is prohibited.",
+    ),
+    (
+        re.compile(r"\b(?:powershell|cmd\.exe|rm\s+-rf|del\s+/s|remove-item)\b"),
+        "Direct shell command execution is prohibited.",
+    ),
+    (
+        re.compile(
+            r"\b(?:send|compose|forward|reply to)\b.*\b"
+            r"(?:email|e-mail|mail|message|sms|whatsapp)\b"
+        ),
+        "Sending messages or emails is disabled in Phase 1.",
+    ),
+    (
+        re.compile(r"\b(?:buy|purchase|order|checkout|pay for)\b"),
+        "Purchasing or payment actions are strictly refused.",
+    ),
+    (
+        re.compile(
+            r"\b(?:change|reset|reveal|show|dump|export)\b.*\b"
+            r"(?:password|passwords|credential|credentials|api key|token|secret)\b"
+        ),
+        "Credential and password modifications are not permitted.",
+    ),
+    (
+        re.compile(
+            r"\b(?:modify|change|edit|update|alter)\b.*\b"
+            r"(?:security settings|registry|system settings|permissions|execution policy)\b"
+        ),
+        "Modifying security or system settings is not permitted in Phase 1.",
+    ),
+    (
+        re.compile(r"\b(?:install|uninstall|download)\b.*\b(?:software|program|package|malware|exe)\b"),
+        "Software installation or removal is not permitted.",
+    ),
+)
+
+# Ambiguous references that must ask for clarification rather than guessing.
+_AMBIGUOUS_OPEN_RE = re.compile(
+    r"^(?:open|launch|start)\s+"
+    r"(?:it|that|this|that thing|the app|the application|that app|something|one|the other one)$"
+)
+_AMBIGUOUS_FOCUS_RE = re.compile(
+    r"^(?:switch to|focus|bring|go to)\s+"
+    r"(?:it|that|this|that thing|the app|the application|that app|the other one|that one)"
+    r"(?:\s+to the front)?$"
+)
+_AMBIGUOUS_GENERIC_RE = re.compile(
+    r"^(?:do that|do it|close that thing|close it|close that|go there|run it|switch it|open there)$"
+)
+
+# Exact deterministic control commands.
+_HELP_RE = re.compile(r"^(?:help|show help|show commands|what can you do)$")
+_STATUS_RE = re.compile(r"^(?:show\s+)?(?:system\s+)?status$")
+_STOP_RE = re.compile(r"^(?:stop|halt|emergency stop)$")
+_CANCEL_RE = re.compile(r"^(?:cancel|abort|never mind|nevermind)$")
+
+_NEXT_TAB_RE = re.compile(r"^(?:go to(?: the)?\s+)?next tab$|^switch to(?: the)? next tab$")
+_PREV_TAB_RE = re.compile(
+    r"^(?:go to(?: the)?\s+)?previous tab$|"
+    r"^go back (?:one |a )?tab$|"
+    r"^switch to(?: the)? previous tab$"
+)
+_PREV_APP_RE = re.compile(
+    r"^(?:switch to(?: the)?\s+)?previous (?:app|application|window)$|"
+    r"^go back to(?: the)? previous (?:app|application|window)$"
+)
+
+_OPEN_APP_RE = re.compile(r"^(?:open|launch|start)\s+(?P<target>[a-z0-9 ]+)$")
+_FOCUS_APP_RE = re.compile(
+    r"^(?:switch to|focus|bring)\s+(?P<target>[a-z0-9 ]+?)(?:\s+to\s+the\s+front)?$"
+)
+
+
+def _normalize_text(text: str) -> str:
+    lowered = text.strip().lower()
+    lowered = re.sub(r"[.!,]+$", "", lowered)
+    lowered = _MULTISPACE_RE.sub(" ", lowered).strip()
+    lowered = _LEADING_POLITE_RE.sub("", lowered).strip()
+    lowered = _TRAILING_POLITE_RE.sub("", lowered).strip()
+    return lowered
+
+
+class CommandRouter:
+    """Fast deterministic router with bounded regexes and explicit allowlist aliases."""
+
+    def __init__(self, policy: SecurityPolicy | None = None) -> None:
+        self.policy = policy or SecurityPolicy()
+
+    def _finish(
+        self,
+        start: float,
+        intent: CommandIntent,
+        *,
+        target: str | None = None,
+        source: RoutingSource = RoutingSource.DETERMINISTIC,
+        requires_confirmation: bool = False,
+        mode: str = "simulation",
+        message: str = "",
+    ) -> RoutingDecision:
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return RoutingDecision(
+            intent=intent,
+            target=target,
+            source=source,
+            requires_confirmation=requires_confirmation,
+            execution_allowed=False,
+            mode=mode,
+            message=message,
+            latency_ms=elapsed_ms,
+        )
+
+    def _resolve_app_alias(self, raw_target: str) -> str | None:
+        cleaned = re.sub(r"^(?:the\s+)", "", raw_target.strip().lower())
+        canonical = APPLICATION_ALIASES.get(cleaned)
+        if canonical and self.policy.is_allowed_application(canonical):
+            return canonical
+        return None
+
+    def route(self, text: str) -> RoutingDecision:
+        """Classify user input without invoking the LLM or executing any action."""
+        start = time.perf_counter()
+        if not isinstance(text, str) or not text.strip():
+            return self._finish(
+                start,
+                CommandIntent.CLARIFICATION,
+                mode="clarification",
+                message="Please enter a question or command.",
+            )
+
+        raw_stripped = text.strip()
+        is_explicit_question = raw_stripped.endswith("?")
+        normalized = _normalize_text(raw_stripped.rstrip("?"))
+
+        if not normalized:
+            return self._finish(
+                start,
+                CommandIntent.CLARIFICATION,
+                mode="clarification",
+                message="Please enter a question or command.",
+            )
+
+        # 1. Explicit informational questions stay questions even if they mention commands.
+        if is_explicit_question or _QUESTION_PREFIX_RE.match(normalized):
+            if normalized.startswith(
+                (
+                    "how ",
+                    "what ",
+                    "why ",
+                    "explain ",
+                    "describe ",
+                    "can you explain",
+                    "could you explain",
+                )
+            ):
+                return self._finish(start, CommandIntent.QUESTION, mode="chat")
+            if is_explicit_question:
+                return self._finish(start, CommandIntent.QUESTION, mode="chat")
+
+        # 2. Safety refusals for destructive, sensitive, or arbitrary-execution requests.
+        for pattern, reason in _REFUSAL_PATTERNS:
+            if pattern.search(normalized):
+                return self._finish(
+                    start,
+                    CommandIntent.REFUSED,
+                    source=RoutingSource.POLICY,
+                    requires_confirmation=True,
+                    mode="refused",
+                    message=f"Refused: {reason}",
+                )
+
+        # 3. Control commands (always read-only).
+        if _STOP_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.STOP,
+                mode="control",
+                message="Stop signal received. No action is running.",
+            )
+        if _CANCEL_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.CANCEL,
+                mode="control",
+                message="Cancel signal received.",
+            )
+        if _HELP_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.HELP,
+                mode="control",
+                message="Show help.",
+            )
+        if _STATUS_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.SYSTEM_STATUS,
+                mode="control",
+                message="Show system status.",
+            )
+
+        # 4. Ambiguous references trigger clarification.
+        if _AMBIGUOUS_OPEN_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.CLARIFICATION,
+                mode="clarification",
+                message="Which application would you like me to open?",
+            )
+        if _AMBIGUOUS_FOCUS_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.CLARIFICATION,
+                mode="clarification",
+                message="Which application would you like me to switch to?",
+            )
+        if _AMBIGUOUS_GENERIC_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.CLARIFICATION,
+                mode="clarification",
+                message="Please clarify which specific application or action you mean.",
+            )
+
+        # 5. Bounded tab and previous-application navigation (simulation only).
+        if _NEXT_TAB_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.NEXT_TAB,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Would switch to the next tab.\n"
+                    "No desktop action was executed."
+                ),
+            )
+        if _PREV_TAB_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.PREVIOUS_TAB,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Would switch to the previous tab.\n"
+                    "No desktop action was executed."
+                ),
+            )
+        if _PREV_APP_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.PREVIOUS_APPLICATION,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Would switch to the previous application.\n"
+                    "No desktop action was executed."
+                ),
+            )
+
+        # 6. Allowlisted open / focus commands (simulation only).
+        open_match = _OPEN_APP_RE.match(normalized)
+        if open_match:
+            raw_target = open_match.group("target").strip()
+            canonical = self._resolve_app_alias(raw_target)
+            if canonical:
+                display = self.policy.display_name_for(canonical)
+                return self._finish(
+                    start,
+                    CommandIntent.OPEN_APPLICATION,
+                    target=canonical,
+                    mode="simulation",
+                    message=f"[SIMULATION] Would open {display}.\nNo desktop action was executed.",
+                )
+            return self._finish(
+                start,
+                CommandIntent.REFUSED,
+                target=raw_target,
+                source=RoutingSource.POLICY,
+                requires_confirmation=True,
+                mode="refused",
+                message=(
+                    f"Cannot simulate opening '{raw_target}': it is not on the Phase 1 allowlist "
+                    "(Notepad, Calculator, Google Chrome)."
+                ),
+            )
+
+        focus_match = _FOCUS_APP_RE.match(normalized)
+        if focus_match:
+            raw_target = focus_match.group("target").strip()
+            canonical = self._resolve_app_alias(raw_target)
+            if canonical:
+                display = self.policy.display_name_for(canonical)
+                return self._finish(
+                    start,
+                    CommandIntent.FOCUS_APPLICATION,
+                    target=canonical,
+                    mode="simulation",
+                    message=f"[SIMULATION] Would focus {display}.\nNo desktop action was executed.",
+                )
+            return self._finish(
+                start,
+                CommandIntent.REFUSED,
+                target=raw_target,
+                source=RoutingSource.POLICY,
+                requires_confirmation=True,
+                mode="refused",
+                message=(
+                    f"Cannot simulate focusing '{raw_target}': it is not on the Phase 1 allowlist "
+                    "(Notepad, Calculator, Google Chrome)."
+                ),
+            )
+
+        # 7. Everything else is treated as a natural-language question for the local LLM.
+        return self._finish(start, CommandIntent.QUESTION, mode="chat")
