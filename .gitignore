@@ -48,6 +48,7 @@ benchmarks/*
 # Large model, audio, local binaries, archives, and database files
 models/
 tools/whisper/
+tools/piper/
 *.exe
 *.dll
 *.zip
@@ -55,6 +56,7 @@ tools/whisper/
 *.7z
 *.gguf
 *.onnx
+*.onnx.json
 *.bin
 *.pt
 *.pth
@@ -87,6 +89,8 @@ ehthumbs.db
 *.temp
 *.bak
 *.orig
+*.part
 *.pid
 jarvis_utt_*
 jarvis_wout_*
+jarvis_tts_*

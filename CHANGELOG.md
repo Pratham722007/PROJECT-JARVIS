@@ -2,6 +2,14 @@
 
 All notable changes to PROJECT JARVIS will be documented in this file.
 
+## [0.5.1-dev] - 2026-12-28 (Phase 5.1 Automated Supervised Live Evaluation)
+
+### Added
+- `src/jarvis/automation/live_suite.py`: automated supervised evaluation runner implementing all **45 test cases** — live apps (`A01–A12`), disposable browser tab fixtures (`B01–B10`), read-only/zero-LLM utilities (`C01–C08`), and isolated offline safety tests (`D01–D15`) — with continuous RAM/CPU sampling, duplicate-worker detection, strict timing separation (human confirmation wait excluded), safety stops, automatic disarm on exit/abort, and timestamped privacy-safe `benchmarks/phase5_live_suite_YYYYMMDD_HHMMSS.{json,md}` reports.
+- `scripts/verify_phase5.py --mode live-suite` (optional `--report-dir`), preserving all 7 existing modes.
+- Additive helpers: `AutomationController.pin_browser_window()`, `AutomationController.pinned_browser`, and `inspect_browser_tab_state()` in `browser.py` (integer counts/indices only; no private titles or URLs).
+- Regression tests in `tests/test_live_suite.py` (`5` comprehensive tests; `201` total pytest tests).
+
 ## [0.5.0-dev] - 2026-12-28 (Phase 5 Supervised Windows Automation)
 
 ### Added

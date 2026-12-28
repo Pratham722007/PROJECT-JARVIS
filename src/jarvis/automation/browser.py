@@ -3,18 +3,28 @@
 Privacy & safety invariants:
 - Inspects browser chrome (`TabItem` controls) ONLY — never reads page content,
   URLs, cookies, history, or attaches a debugging port.
-- Never mistakes webpage tab widgets for the top-level browser tab strip.
-- Never sends a second shortcut when verification is uncertain.
+- Excludes webpage `Document`-hosted tab widgets and deduplicates accessibility wrappers.
+- Rejects ambiguous multiple top-level tab strips instead of blindly picking `tab_controls[0]`.
+- Rechecks foreground focus before any mutation and never sends a second shortcut on delay.
+- Optional fixture check matches exact offline fixture markers strictly in memory only.
 """
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from jarvis.automation.catalog import APPROVED_APP_SPECS, SUPPORTED_BROWSER_IDS
 from jarvis.automation.results import ActionStatus, ExecutionResult
-from jarvis.automation.targets import WindowIdentity, verify_window_identity
+from jarvis.automation.targets import WindowIdentity, get_foreground_hwnd, verify_window_identity
+
+_EXPECTED_FIXTURE_MARKERS: tuple[str, ...] = (
+    "jarvis test tab a",
+    "jarvis test tab b",
+    "jarvis test tab c",
+)
 
 
 class BrowserAdapterProtocol(Protocol):
@@ -25,44 +35,240 @@ class BrowserAdapterProtocol(Protocol):
     def reopen_closed_tab(self, identity: WindowIdentity) -> ExecutionResult: ...
 
 
-def _inspect_browser_tabs_uia(hwnd: int) -> tuple[list[Any], int | None, str]:
-    """Locate the browser window's top-level TabItem list via pywinauto UIA backend."""
+@dataclass(frozen=True)
+class TabStripDiagnostic:
+    """Privacy-safe diagnostic readout of a browser window's UIA tab strip."""
+
+    raw_tab_controls: int = 0
+    filtered_webpage_or_empty: int = 0
+    deduped_wrappers: int = 0
+    eligible_strips: int = 0
+    tab_count: int = 0
+    selected_index: int | None = None
+    fixture_order_match: bool | None = None
+    error: str = ""
+    error_code: str = ""
+
+
+def _is_inside_document(ctrl: Any) -> bool:
+    """Return True if a UIA Tab control sits inside a webpage Document container."""
+    node = ctrl
+    for _ in range(10):
+        try:
+            parent = node.parent()
+        except Exception:
+            break
+        if parent is None:
+            break
+        try:
+            ctype = getattr(parent.element_info, "control_type", "")
+            if str(ctype).lower() == "document":
+                return True
+        except Exception:
+            pass
+        node = parent
+    return False
+
+
+def _strip_signature(ctrl: Any, tab_count: int) -> tuple[Any, ...]:
+    """Build a wrapper-deduplication key from runtime ID or bounding rectangle."""
+    try:
+        rid = tuple(getattr(ctrl.element_info, "runtime_id", ()) or ())
+        if rid:
+            return ("rid", rid)
+    except Exception:
+        pass
+    try:
+        r = ctrl.rectangle()
+        return ("rect", int(r.left), int(r.top), int(r.right), int(r.bottom), tab_count)
+    except Exception:
+        return ("obj", id(ctrl), tab_count)
+
+
+def select_browser_tab_strip(
+    tab_controls: list[Any],
+    *,
+    is_inside_document_fn: Callable[[Any], bool] = _is_inside_document,
+) -> tuple[Any | None, list[Any], int | None, TabStripDiagnostic]:
+    """Pure strip-selection policy usable by both real UIA and offline unit tests."""
+    raw_count = len(tab_controls)
+    filtered = 0
+    deduped = 0
+    seen_sigs: set[tuple[Any, ...]] = set()
+    candidates: list[tuple[Any, list[Any]]] = []
+
+    for ctrl in tab_controls:
+        try:
+            if is_inside_document_fn(ctrl):
+                filtered += 1
+                continue
+            items = list(ctrl.children(control_type="TabItem"))
+        except Exception:
+            filtered += 1
+            continue
+        if not items:
+            filtered += 1
+            continue
+        sig = _strip_signature(ctrl, len(items))
+        if sig in seen_sigs:
+            deduped += 1
+            continue
+        seen_sigs.add(sig)
+        candidates.append((ctrl, items))
+
+    if not candidates:
+        return (
+            None,
+            [],
+            None,
+            TabStripDiagnostic(
+                raw_tab_controls=raw_count,
+                filtered_webpage_or_empty=filtered,
+                deduped_wrappers=deduped,
+                eligible_strips=0,
+                error="Browser tab strip could not be located via UI Automation.",
+                error_code="tab_strip_not_found",
+            ),
+        )
+
+    if len(candidates) > 1:
+        return (
+            None,
+            [],
+            None,
+            TabStripDiagnostic(
+                raw_tab_controls=raw_count,
+                filtered_webpage_or_empty=filtered,
+                deduped_wrappers=deduped,
+                eligible_strips=len(candidates),
+                error=(
+                    f"Ambiguous browser tab strip ({len(candidates)} eligible controls found); "
+                    "refusing to guess."
+                ),
+                error_code="ambiguous_tab_strip",
+            ),
+        )
+
+    strip_ctrl, tabs = candidates[0]
+    selected_idx: int | None = None
+    for idx, item in enumerate(tabs):
+        try:
+            if item.is_selected():
+                selected_idx = idx
+                break
+        except Exception:
+            continue
+
+    # Strictly in-memory boolean check for exact offline A/B/C fixture tabs (never saved/printed).
+    fixture_match: bool | None = None
+    if len(tabs) == 3:
+        try:
+            labels = [(item.window_text() or "").strip().lower() for item in tabs]
+            fixture_match = all(
+                marker in label
+                for marker, label in zip(_EXPECTED_FIXTURE_MARKERS, labels, strict=True)
+            )
+        except Exception:
+            fixture_match = None
+
+    diag = TabStripDiagnostic(
+        raw_tab_controls=raw_count,
+        filtered_webpage_or_empty=filtered,
+        deduped_wrappers=deduped,
+        eligible_strips=1,
+        tab_count=len(tabs),
+        selected_index=selected_idx,
+        fixture_order_match=fixture_match,
+    )
+    return strip_ctrl, tabs, selected_idx, diag
+
+
+def _inspect_browser_tabs_uia(hwnd: int) -> tuple[list[Any], int | None, str, TabStripDiagnostic]:
+    """Locate the browser window's single unambiguous top-level TabItem list via UIA."""
     try:
         from pywinauto import Application
     except ImportError as exc:
-        return [], None, f"pywinauto is not installed: {exc}"
+        msg = f"pywinauto is not installed: {exc}"
+        return [], None, msg, TabStripDiagnostic(error=msg, error_code="dependency_missing")
 
     try:
         app = Application(backend="uia").connect(handle=hwnd)
         win = app.window(handle=hwnd)
-        # Prefer the first TabControl in the browser frame (top tab strip).
-        tab_controls = win.descendants(control_type="Tab")
-        if not tab_controls:
-            return [], None, "Browser tab strip could not be located via UI Automation."
-        tabs = tab_controls[0].children(control_type="TabItem")
-        if not tabs:
-            return [], None, "Browser tab strip reported zero accessible tabs."
-
-        selected_idx: int | None = None
-        for idx, item in enumerate(tabs):
-            try:
-                if item.is_selected():
-                    selected_idx = idx
-                    break
-            except Exception:
-                continue
-        return tabs, selected_idx, ""
+        tab_controls = list(win.descendants(control_type="Tab"))
+        _, tabs, selected_idx, diag = select_browser_tab_strip(tab_controls)
+        return tabs, selected_idx, diag.error, diag
     except Exception as exc:
-        return [], None, f"UI Automation inspection failed: {exc}"
+        msg = f"UI Automation inspection failed: {exc}"
+        return [], None, msg, TabStripDiagnostic(error=msg, error_code="uia_failed")
+
+
+def diagnose_browser_tab_strip(identity: WindowIdentity) -> TabStripDiagnostic:
+    """Return privacy-safe UIA tab-strip diagnostics for the selected browser window."""
+    if identity.app_id not in SUPPORTED_BROWSER_IDS:
+        return TabStripDiagnostic(
+            error=f"'{identity.app_id}' is not a supported browser target.",
+            error_code="unsupported_browser",
+        )
+    ok, err = verify_window_identity(identity)
+    if not ok:
+        return TabStripDiagnostic(error=err, error_code="stale_target")
+    _, _, _, diag = _inspect_browser_tabs_uia(identity.hwnd)
+    return diag
+
+
+def inspect_browser_tab_state(identity: WindowIdentity) -> tuple[int, int | None, str]:
+    """Return privacy-safe (tab_count, selected_index_0based, error) without titles or URLs."""
+    diag = diagnose_browser_tab_strip(identity)
+    if diag.error:
+        return 0, None, diag.error
+    return diag.tab_count, diag.selected_index, ""
 
 
 class RealBrowserAdapter:
     """Supervised Chromium browser tab adapter (Chrome / Edge)."""
 
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleeper: Callable[[float], None] = time.sleep,
+        poll_interval_s: float = 0.05,
+        verify_timeout_s: float = 1.5,
+    ) -> None:
+        self._clock = clock
+        self._sleeper = sleeper
+        self._poll_interval_s = max(0.01, float(poll_interval_s))
+        self._verify_timeout_s = max(0.05, float(verify_timeout_s))
+
     def _validate_browser(self, identity: WindowIdentity) -> tuple[bool, str]:
         if identity.app_id not in SUPPORTED_BROWSER_IDS:
             return False, f"'{identity.app_id}' is not a supported browser target."
         return verify_window_identity(identity)
+
+    def _check_foreground(self, identity: WindowIdentity) -> tuple[bool, str]:
+        fg = get_foreground_hwnd()
+        if fg != identity.hwnd:
+            return False, "Target browser is not foreground; refusing to dispatch tab action."
+        return True, ""
+
+    def _poll_tabs(
+        self,
+        hwnd: int,
+        predicate: Callable[[list[Any], int | None], bool],
+    ) -> tuple[list[Any], int | None, bool, float]:
+        t0 = self._clock()
+        deadline = t0 + self._verify_timeout_s
+        last_tabs: list[Any] = []
+        last_sel: int | None = None
+        while True:
+            tabs, sel, _, _ = _inspect_browser_tabs_uia(hwnd)
+            last_tabs, last_sel = tabs, sel
+            if predicate(tabs, sel):
+                return tabs, sel, True, round((self._clock() - t0) * 1000.0, 2)
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                return last_tabs, last_sel, False, round((self._clock() - t0) * 1000.0, 2)
+            self._sleeper(min(self._poll_interval_s, remaining))
 
     def _select_by_index(
         self,
@@ -73,7 +279,16 @@ class RealBrowserAdapter:
         tabs: list[Any],
     ) -> ExecutionResult:
         display = APPROVED_APP_SPECS[identity.app_id].display_name
-        t0 = time.perf_counter()
+        fg_ok, fg_err = self._check_foreground(identity)
+        if not fg_ok:
+            return ExecutionResult(
+                status=ActionStatus.FAILED,
+                action=action,
+                message=fg_err,
+                target_app=identity.app_id,
+                error_code="wrong_foreground",
+            )
+        t0 = self._clock()
         try:
             tabs[target_idx].select()
         except Exception as exc:
@@ -83,14 +298,14 @@ class RealBrowserAdapter:
                 message=f"Could not select tab {target_idx + 1} in {display}: {exc}",
                 target_app=identity.app_id,
                 dispatched=True,
-                dispatch_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                dispatch_ms=round((self._clock() - t0) * 1000.0, 2),
             )
-        dispatch_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        t_v = time.perf_counter()
-        time.sleep(0.08)
-        verify_tabs, selected_after, _ = _inspect_browser_tabs_uia(identity.hwnd)
-        verify_ms = round((time.perf_counter() - t_v) * 1000.0, 2)
-        if selected_after == target_idx and verify_tabs:
+        dispatch_ms = round((self._clock() - t0) * 1000.0, 2)
+        verify_tabs, _, matched, verify_ms = self._poll_tabs(
+            identity.hwnd,
+            lambda vt, sel: bool(vt) and sel == target_idx,
+        )
+        if matched:
             return ExecutionResult(
                 status=ActionStatus.VERIFIED,
                 action=action,
@@ -104,8 +319,8 @@ class RealBrowserAdapter:
             status=ActionStatus.UNVERIFIED,
             action=action,
             message=(
-                f"I brought {display} forward, but I couldn't verify which tab is active. "
-                "I didn't send another shortcut."
+                f"I brought {display} forward, but I couldn't verify which tab is active "
+                f"within {self._verify_timeout_s:.1f}s. I didn't send another shortcut."
             ),
             target_app=identity.app_id,
             dispatched=True,
@@ -123,13 +338,14 @@ class RealBrowserAdapter:
                 target_app=identity.app_id,
                 error_code="stale_target",
             )
-        tabs, current_idx, ui_err = _inspect_browser_tabs_uia(identity.hwnd)
+        tabs, current_idx, ui_err, diag = _inspect_browser_tabs_uia(identity.hwnd)
         if ui_err:
             return ExecutionResult(
                 status=ActionStatus.UNVERIFIED,
                 action=action,
                 message=f"{ui_err} No shortcut was sent.",
                 target_app=identity.app_id,
+                error_code=diag.error_code,
             )
         if len(tabs) <= 1:
             return ExecutionResult(
@@ -171,13 +387,14 @@ class RealBrowserAdapter:
                 message="Tab number must be 1 or greater.",
                 target_app=identity.app_id,
             )
-        tabs, _, ui_err = _inspect_browser_tabs_uia(identity.hwnd)
+        tabs, _, ui_err, diag = _inspect_browser_tabs_uia(identity.hwnd)
         if ui_err:
             return ExecutionResult(
                 status=ActionStatus.UNVERIFIED,
                 action="select_tab",
                 message=f"{ui_err} No shortcut was sent.",
                 target_app=identity.app_id,
+                error_code=diag.error_code,
             )
         if tab_index > len(tabs):
             return ExecutionResult(
@@ -202,16 +419,26 @@ class RealBrowserAdapter:
                 target_app=identity.app_id,
                 error_code="stale_target",
             )
-        tabs_before, _, ui_err = _inspect_browser_tabs_uia(identity.hwnd)
+        fg_ok, fg_err = self._check_foreground(identity)
+        if not fg_ok:
+            return ExecutionResult(
+                status=ActionStatus.FAILED,
+                action="new_tab",
+                message=fg_err,
+                target_app=identity.app_id,
+                error_code="wrong_foreground",
+            )
+        tabs_before, _, ui_err, diag = _inspect_browser_tabs_uia(identity.hwnd)
         if ui_err:
             return ExecutionResult(
                 status=ActionStatus.UNVERIFIED,
                 action="new_tab",
                 message=f"{ui_err} No shortcut was sent.",
                 target_app=identity.app_id,
+                error_code=diag.error_code,
             )
         display = APPROVED_APP_SPECS[identity.app_id].display_name
-        t0 = time.perf_counter()
+        t0 = self._clock()
         try:
             from pywinauto import Application
 
@@ -237,14 +464,14 @@ class RealBrowserAdapter:
                 message=f"Failed to open a new tab in {display}: {exc}",
                 target_app=identity.app_id,
                 dispatched=True,
-                dispatch_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                dispatch_ms=round((self._clock() - t0) * 1000.0, 2),
             )
-        dispatch_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        t_v = time.perf_counter()
-        time.sleep(0.18)
-        tabs_after, _, _ = _inspect_browser_tabs_uia(identity.hwnd)
-        verify_ms = round((time.perf_counter() - t_v) * 1000.0, 2)
-        if len(tabs_after) == len(tabs_before) + 1:
+        dispatch_ms = round((self._clock() - t0) * 1000.0, 2)
+        tabs_after, _, matched, verify_ms = self._poll_tabs(
+            identity.hwnd,
+            lambda vt, _sel: len(vt) == len(tabs_before) + 1,
+        )
+        if matched:
             return ExecutionResult(
                 status=ActionStatus.VERIFIED,
                 action="new_tab",

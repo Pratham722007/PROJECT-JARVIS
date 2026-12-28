@@ -54,6 +54,7 @@ class AutomationController:
         self._next_request_id = 1
         self._pending: ActionPlan | None = None
         self._pinned_browser: WindowIdentity | None = None
+        self._pinned_apps: dict[str, WindowIdentity] = {}
         self._previous_app: WindowIdentity | None = None
 
     @property
@@ -93,6 +94,7 @@ class AutomationController:
             self._generation += 1
             self._pending = None
             self._pinned_browser = None
+            self._pinned_apps.clear()
             self._previous_app = None
 
     def cancel_pending(self) -> ExecutionResult:
@@ -113,11 +115,38 @@ class AutomationController:
             request_id=plan.request_id,
         )
 
+    @property
+    def pinned_browser(self) -> WindowIdentity | None:
+        with self._lock:
+            return self._pinned_browser
+
     def clear_target(self) -> str:
         with self._lock:
             self._pinned_browser = None
+            self._pinned_apps.clear()
             self._pending = None
-        return "Cleared pinned browser target and any pending approvals."
+        return "Cleared pinned targets and any pending approvals."
+
+    def pin_app_window(self, identity: WindowIdentity) -> tuple[bool, str]:
+        """Bind a verified approved app window for this session only (never auto-switches)."""
+        if identity.app_id not in APPROVED_APP_SPECS:
+            return False, f"Unsupported application target {identity.app_id!r}."
+        ok, err = self._windows.verify_identity(identity)
+        if not ok:
+            return False, f"Cannot pin window: {err}"
+        with self._lock:
+            self._pinned_apps[identity.app_id] = identity
+            self._pending = None
+        return True, f"Pinned target: {identity.label}."
+
+    def clear_app_target(self, app_id: str) -> None:
+        with self._lock:
+            self._pinned_apps.pop(app_id, None)
+            self._pending = None
+
+    def get_pinned_app(self, app_id: str) -> WindowIdentity | None:
+        with self._lock:
+            return self._pinned_apps.get(app_id)
 
     def set_browser_target(self, browser_name: str) -> str:
         bid = browser_name.strip().lower()
@@ -136,6 +165,18 @@ class AutomationController:
             self._pinned_browser = wins[0]
             self._pending = None
         return f"Pinned browser target: {wins[0].label}."
+
+    def pin_browser_window(self, identity: WindowIdentity) -> tuple[bool, str]:
+        """Explicitly pin a verified Chrome/Edge window (used by supervised selection)."""
+        if identity.app_id not in SUPPORTED_BROWSER_IDS:
+            return False, f"Unsupported browser target {identity.app_id!r}."
+        ok, err = self._windows.verify_identity(identity)
+        if not ok:
+            return False, f"Cannot pin browser window: {err}"
+        with self._lock:
+            self._pinned_browser = identity
+            self._pending = None
+        return True, f"Pinned browser target: {identity.label}."
 
     def list_apps_text(self) -> str:
         lines = ["Approved local apps (read-only discovery; no private paths shown):"]
@@ -317,6 +358,7 @@ class AutomationController:
             target_win = prev
             target_app = prev.app_id
         elif action in {
+            "open_application",
             "focus_application",
             "minimize_window",
             "maximize_window",
@@ -328,36 +370,53 @@ class AutomationController:
                     action=action,
                     message="Specify an approved application name first.",
                 )
-            wins = self._windows.list_windows(app_id=target_app)
-            if not wins:
-                display = APPROVED_APP_SPECS[target_app].display_name
-                return ExecutionResult(
-                    status=ActionStatus.DENIED,
-                    action=action,
-                    message=(
-                        f"{display} is not currently open. "
-                        f"Say 'Open {display}' to launch it."
-                    ),
-                )
-            if len(wins) > 1:
-                return ExecutionResult(
-                    status=ActionStatus.DENIED,
-                    action=action,
-                    message=(
-                        f"Multiple {APPROVED_APP_SPECS[target_app].display_name} windows found. "
-                        "Keep one window open or pin it explicitly."
-                    ),
-                )
-            target_win = wins[0]
-        elif action == "open_application":
-            if not target_app or target_app not in APPROVED_APP_SPECS:
-                return ExecutionResult(
-                    status=ActionStatus.DENIED,
-                    action=action,
-                    message="Application is not on the approved Phase 5 allowlist.",
-                )
-            existing = self._windows.list_windows(app_id=target_app)
-            target_win = existing[0] if existing else None
+            display = APPROVED_APP_SPECS[target_app].display_name
+            with self._lock:
+                pinned_app = self._pinned_apps.get(target_app)
+            if pinned_app is not None:
+                ok_pin, reason_pin = self._windows.verify_identity(pinned_app)
+                if not ok_pin:
+                    with self._lock:
+                        self._pinned_apps.pop(target_app, None)
+                    return ExecutionResult(
+                        status=ActionStatus.FAILED,
+                        action=action,
+                        message=(
+                            f"Pinned {display} window changed ({reason_pin}). "
+                            "Re-select it before running this action."
+                        ),
+                        target_app=target_app,
+                        error_code="stale_target",
+                    )
+                target_win = pinned_app
+            else:
+                wins = self._windows.list_windows(app_id=target_app)
+                if not wins:
+                    if action == "open_application":
+                        target_win = None
+                    else:
+                        return ExecutionResult(
+                            status=ActionStatus.DENIED,
+                            action=action,
+                            message=(
+                                f"{display} is not currently open. "
+                                f"Say 'Open {display}' to launch it."
+                            ),
+                            target_app=target_app,
+                        )
+                elif len(wins) == 1:
+                    target_win = wins[0]
+                else:
+                    return ExecutionResult(
+                        status=ActionStatus.DENIED,
+                        action=action,
+                        message=(
+                            f"Multiple eligible {display} windows found ({len(wins)}). "
+                            "Select a specific target window first; no window was auto-selected."
+                        ),
+                        target_app=target_app,
+                        error_code="ambiguous_target",
+                    )
 
         display = (
             APPROVED_APP_SPECS[target_app].display_name
@@ -559,13 +618,39 @@ class AutomationController:
                 dispatched=True,
             )
 
-        # Open app (trusted local executable or existing window focus).
+        # Open app (trusted local executable OR exact bound existing window; never existing[0]).
         if plan.action == "open_application":
             assert plan.target_app is not None
-            res = self._windows.open_app(plan.target_app)
+            bound_target: WindowIdentity | None = None
+            if plan.target_hwnd is not None and plan.target_pid is not None:
+                bound_target = WindowIdentity(
+                    hwnd=plan.target_hwnd,
+                    pid=plan.target_pid,
+                    create_time=plan.target_create_time or 0.0,
+                    app_id=plan.target_app,
+                    process_name="",
+                )
+                ok_open, reason_open = self._windows.verify_identity(bound_target)
+                if not ok_open:
+                    return ExecutionResult(
+                        status=ActionStatus.FAILED,
+                        action=plan.action,
+                        message=(
+                            f"Bound target window changed before confirmation ({reason_open}). "
+                            "Re-select it before trying again."
+                        ),
+                        request_id=plan.request_id,
+                        target_app=plan.target_app,
+                        error_code="stale_target",
+                    )
+            try:
+                res = self._windows.open_app(plan.target_app, target=bound_target)  # type: ignore[call-arg]
+            except TypeError:
+                # Backward compatibility for simple fake adapters implementing open_app(app_id).
+                res = self._windows.open_app(plan.target_app)
             if res.status == ActionStatus.VERIFIED:
                 wins = self._windows.list_windows(app_id=plan.target_app)
-                if wins:
+                if len(wins) == 1:
                     with self._lock:
                         self._previous_app = wins[0]
             return res

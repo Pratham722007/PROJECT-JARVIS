@@ -1,10 +1,18 @@
-"""Narrow Windows app launch, focus, and window-state adapter with postcondition checks."""
+"""Narrow Windows app launch, focus, and window-state adapter with bounded polling.
+
+Guarantees:
+- Performs at most ONE focus or state-change call per confirmation (zero blind retries).
+- Polls read-only postconditions on a monotonic deadline (50 ms interval, up to 1.5 s).
+- Never arbitrarily picks `existing[0]` when multiple genuine windows exist.
+- Distinguishes 'launched', 'activated existing', 'already satisfied', and 'unverified'.
+"""
 
 from __future__ import annotations
 
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from typing import Protocol
 
 from jarvis.automation.catalog import APPROVED_APP_SPECS, resolve_trusted_executable
@@ -31,7 +39,22 @@ class WindowsAdapterProtocol(Protocol):
 
 
 class RealWindowsAdapter:
-    """Policy-controlled Win32 adapter using trusted executable resolution and readback."""
+    """Policy-controlled Win32 adapter using trusted executable resolution and polling."""
+
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleeper: Callable[[float], None] = time.sleep,
+        poll_interval_s: float = 0.05,
+        verify_timeout_s: float = 1.5,
+        launch_timeout_s: float = 5.0,
+    ) -> None:
+        self._clock = clock
+        self._sleeper = sleeper
+        self._poll_interval_s = max(0.01, float(poll_interval_s))
+        self._verify_timeout_s = max(0.05, float(verify_timeout_s))
+        self._launch_timeout_s = max(0.2, float(launch_timeout_s))
 
     def get_foreground(self) -> int | None:
         return get_foreground_hwnd()
@@ -42,8 +65,32 @@ class RealWindowsAdapter:
     def verify_identity(self, identity: WindowIdentity) -> tuple[bool, str]:
         return verify_window_identity(identity)
 
-    def open_app(self, app_id: str) -> ExecutionResult:
-        t0 = time.perf_counter()
+    def _poll_condition(
+        self,
+        check_fn: Callable[[], bool],
+        *,
+        timeout_s: float,
+        cancel_event: Callable[[], bool] | None = None,
+    ) -> tuple[bool, float]:
+        t0 = self._clock()
+        deadline = t0 + timeout_s
+        while True:
+            if cancel_event is not None and cancel_event():
+                return False, round((self._clock() - t0) * 1000.0, 2)
+            if check_fn():
+                return True, round((self._clock() - t0) * 1000.0, 2)
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                return False, round((self._clock() - t0) * 1000.0, 2)
+            self._sleeper(min(self._poll_interval_s, remaining))
+
+    def open_app(
+        self,
+        app_id: str,
+        *,
+        target: WindowIdentity | None = None,
+    ) -> ExecutionResult:
+        t0 = self._clock()
         spec = APPROVED_APP_SPECS.get(app_id)
         if spec is None:
             return ExecutionResult(
@@ -53,9 +100,48 @@ class RealWindowsAdapter:
                 error_code="unapproved_app",
             )
 
+        # If caller bound an exact target window, activate only that target (never existing[0]).
+        if target is not None:
+            res = self.focus_window(target)
+            if res.status == ActionStatus.VERIFIED:
+                return ExecutionResult(
+                    status=ActionStatus.VERIFIED,
+                    action="open_application",
+                    message=f"Activated existing {spec.display_name} window.",
+                    target_app=app_id,
+                    dispatched=res.dispatched,
+                    dispatch_ms=res.dispatch_ms,
+                    verify_ms=res.verify_ms,
+                )
+            if res.status == ActionStatus.UNVERIFIED:
+                return ExecutionResult(
+                    status=ActionStatus.UNVERIFIED,
+                    action="open_application",
+                    message=(
+                        f"{spec.display_name} is visible, but focus could not be verified "
+                        "within the polling window. No retry was sent."
+                    ),
+                    target_app=app_id,
+                    dispatched=res.dispatched,
+                    dispatch_ms=res.dispatch_ms,
+                    verify_ms=res.verify_ms,
+                )
+            return res
+
         existing = self.list_windows(app_id=app_id)
-        if existing:
-            return self.focus_window(existing[0])
+        if len(existing) == 1:
+            return self.open_app(app_id, target=existing[0])
+        if len(existing) > 1:
+            return ExecutionResult(
+                status=ActionStatus.DENIED,
+                action="open_application",
+                message=(
+                    f"Multiple eligible {spec.display_name} windows found ({len(existing)}). "
+                    "Select a specific target window first; no window was chosen automatically."
+                ),
+                target_app=app_id,
+                error_code="ambiguous_target",
+            )
 
         exe = resolve_trusted_executable(app_id)
         if exe is None:
@@ -84,38 +170,49 @@ class RealWindowsAdapter:
                 error_code="launch_failed",
             )
 
-        dispatch_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        t_v = time.perf_counter()
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            wins = self.list_windows(app_id=app_id)
-            if wins:
-                verify_ms = round((time.perf_counter() - t_v) * 1000.0, 2)
-                return ExecutionResult(
-                    status=ActionStatus.VERIFIED,
-                    action="open_application",
-                    message=f"Opened {spec.display_name}.",
-                    target_app=app_id,
-                    dispatched=True,
-                    dispatch_ms=dispatch_ms,
-                    verify_ms=verify_ms,
-                )
-            time.sleep(0.15)
+        dispatch_ms = round((self._clock() - t0) * 1000.0, 2)
+        appeared, verify_ms = self._poll_condition(
+            lambda: len(self.list_windows(app_id=app_id)) > 0,
+            timeout_s=self._launch_timeout_s,
+        )
+        if appeared:
+            return ExecutionResult(
+                status=ActionStatus.VERIFIED,
+                action="open_application",
+                message=f"Launched {spec.display_name}.",
+                target_app=app_id,
+                dispatched=True,
+                dispatch_ms=dispatch_ms,
+                verify_ms=verify_ms,
+            )
 
         return ExecutionResult(
             status=ActionStatus.UNVERIFIED,
             action="open_application",
             message=(
                 f"Launched {spec.display_name}, but couldn't verify its window appeared "
-                "within 5 seconds. No retry was sent."
+                f"within {self._launch_timeout_s:.1f}s. No retry was sent."
             ),
             target_app=app_id,
             dispatched=True,
             dispatch_ms=dispatch_ms,
-            verify_ms=round((time.perf_counter() - t_v) * 1000.0, 2),
+            verify_ms=verify_ms,
         )
 
-    def focus_window(self, identity: WindowIdentity) -> ExecutionResult:
+    def _issue_focus_once(self, hwnd: int) -> None:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+
+    def focus_window(
+        self,
+        identity: WindowIdentity,
+        *,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> ExecutionResult:
         if sys.platform != "win32":
             return ExecutionResult(
                 status=ActionStatus.UNSUPPORTED,
@@ -123,9 +220,8 @@ class RealWindowsAdapter:
                 message="Window focusing requires Windows.",
                 target_app=identity.app_id,
             )
-        import ctypes
 
-        ok, reason = verify_window_identity(identity)
+        ok, reason = self.verify_identity(identity)
         if not ok:
             return ExecutionResult(
                 status=ActionStatus.FAILED,
@@ -135,19 +231,50 @@ class RealWindowsAdapter:
                 error_code="stale_target",
             )
 
-        user32 = ctypes.windll.user32
-        t0 = time.perf_counter()
-        if user32.IsIconic(identity.hwnd):
-            user32.ShowWindow(identity.hwnd, 9)  # SW_RESTORE
-        user32.SetForegroundWindow(identity.hwnd)
-        dispatch_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-
-        t_v = time.perf_counter()
-        time.sleep(0.08)
-        fg = get_foreground_hwnd()
-        verify_ms = round((time.perf_counter() - t_v) * 1000.0, 2)
         display = APPROVED_APP_SPECS[identity.app_id].display_name
-        if fg == identity.hwnd:
+        # If already foreground & unminimized, avoid redundant focus calls.
+        if (
+            self.get_foreground() == identity.hwnd
+            and get_window_state(identity.hwnd) != "minimized"
+        ):
+            return ExecutionResult(
+                status=ActionStatus.ALREADY_SATISFIED,
+                action="focus_application",
+                message=f"{display} is already in the foreground.",
+                target_app=identity.app_id,
+            )
+
+        t0 = self._clock()
+        self._issue_focus_once(identity.hwnd)
+        dispatch_ms = round((self._clock() - t0) * 1000.0, 2)
+
+        identity_lost = False
+
+        def _check_fg() -> bool:
+            nonlocal identity_lost
+            ok_now, _ = self.verify_identity(identity)
+            if not ok_now:
+                identity_lost = True
+                return True  # Stop polling immediately on identity loss!
+            return self.get_foreground() == identity.hwnd
+
+        matched, verify_ms = self._poll_condition(
+            _check_fg,
+            timeout_s=self._verify_timeout_s,
+            cancel_event=cancel_check,
+        )
+        if identity_lost:
+            return ExecutionResult(
+                status=ActionStatus.FAILED,
+                action="focus_application",
+                message=f"Target window disappeared or changed while focusing {display}.",
+                target_app=identity.app_id,
+                dispatched=True,
+                dispatch_ms=dispatch_ms,
+                verify_ms=verify_ms,
+                error_code="stale_target",
+            )
+        if matched:
             return ExecutionResult(
                 status=ActionStatus.VERIFIED,
                 action="focus_application",
@@ -161,8 +288,8 @@ class RealWindowsAdapter:
             status=ActionStatus.UNVERIFIED,
             action="focus_application",
             message=(
-                f"Requested focus for {display}, but Windows kept another window active. "
-                "No retry was sent."
+                f"Requested focus for {display} (visible), but Windows kept another window "
+                f"active after {self._verify_timeout_s:.1f}s polling. No retry was sent."
             ),
             target_app=identity.app_id,
             dispatched=True,
@@ -170,7 +297,18 @@ class RealWindowsAdapter:
             verify_ms=verify_ms,
         )
 
-    def set_window_state(self, identity: WindowIdentity, state: str) -> ExecutionResult:
+    def _issue_show_window(self, hwnd: int, sw_cmd: int) -> None:
+        import ctypes
+
+        ctypes.windll.user32.ShowWindow(hwnd, sw_cmd)
+
+    def set_window_state(
+        self,
+        identity: WindowIdentity,
+        state: str,
+        *,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> ExecutionResult:
         if sys.platform != "win32":
             return ExecutionResult(
                 status=ActionStatus.UNSUPPORTED,
@@ -178,9 +316,8 @@ class RealWindowsAdapter:
                 message="Window state changes require Windows.",
                 target_app=identity.app_id,
             )
-        import ctypes
 
-        ok, reason = verify_window_identity(identity)
+        ok, reason = self.verify_identity(identity)
         if not ok:
             return ExecutionResult(
                 status=ActionStatus.FAILED,
@@ -210,15 +347,39 @@ class RealWindowsAdapter:
                 target_app=identity.app_id,
             )
 
-        t0 = time.perf_counter()
-        ctypes.windll.user32.ShowWindow(identity.hwnd, sw_cmd)
-        dispatch_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        t_v = time.perf_counter()
-        time.sleep(0.08)
-        observed = get_window_state(identity.hwnd)
-        verify_ms = round((time.perf_counter() - t_v) * 1000.0, 2)
+        t0 = self._clock()
+        self._issue_show_window(identity.hwnd, sw_cmd)
+        dispatch_ms = round((self._clock() - t0) * 1000.0, 2)
 
-        if observed == state:
+        identity_lost = False
+        last_observed = current
+
+        def _check_state() -> bool:
+            nonlocal identity_lost, last_observed
+            ok_now, _ = self.verify_identity(identity)
+            if not ok_now:
+                identity_lost = True
+                return True
+            last_observed = get_window_state(identity.hwnd)
+            return last_observed == state
+
+        matched, verify_ms = self._poll_condition(
+            _check_state,
+            timeout_s=self._verify_timeout_s,
+            cancel_event=cancel_check,
+        )
+        if identity_lost:
+            return ExecutionResult(
+                status=ActionStatus.FAILED,
+                action=f"{state}_window",
+                message=f"Target window disappeared or changed during {state}.",
+                target_app=identity.app_id,
+                dispatched=True,
+                dispatch_ms=dispatch_ms,
+                verify_ms=verify_ms,
+                error_code="stale_target",
+            )
+        if matched:
             return ExecutionResult(
                 status=ActionStatus.VERIFIED,
                 action=f"{state}_window",
@@ -231,7 +392,10 @@ class RealWindowsAdapter:
         return ExecutionResult(
             status=ActionStatus.UNVERIFIED,
             action=f"{state}_window",
-            message=f"Sent {state} to {display}, but observed state was '{observed}'.",
+            message=(
+                f"Sent {state} to {display}, observed '{last_observed}' after "
+                f"{self._verify_timeout_s:.1f}s polling. No retry was sent."
+            ),
             target_app=identity.app_id,
             dispatched=True,
             dispatch_ms=dispatch_ms,
@@ -239,7 +403,6 @@ class RealWindowsAdapter:
         )
 
     def show_desktop(self) -> ExecutionResult:
-        # Honest conservative behavior: Windows toggle behavior cannot be reliably verified.
         return ExecutionResult(
             status=ActionStatus.UNSUPPORTED,
             action="show_desktop",

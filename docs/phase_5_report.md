@@ -86,6 +86,43 @@ To remove Phase 5 live control behavior without affecting Phases 1–4:
   .\.venv\Scripts\python.exe -m pip uninstall -y pywinauto pycaw comtypes pywin32 six
   ```
 
+## Phase 5.1 repair (`phase5.1-v2.0`) — confirmed causes & targeted retry
+
+Historical report audit (`074335`, `074746`, `075004` preserved untouched):
+1. **Calculator `visible_windows=2` (confirmed):** Live OS probe proved only ONE uncloaked Calculator (`ApplicationFrameWindow`, `hwnd=722506`, `cloaked=0`). The second candidate was `CalculatorApp.exe`'s DWM-cloaked inner `Windows.UI.Core.CoreWindow` (`hwnd=459226`, `cloaked=2`). `targets.py` now filters cloaked surfaces, inner UWP `CoreWindow`, owned auxiliary, and non-root surfaces while keeping legitimate minimized windows.
+2. **Duplicate worker false positive `dup workers=1` (confirmed):** `.venv\Scripts\python.exe` spawns the standalone base `python.exe` with the same cmdline. `count_duplicate_jarvis_workers()` now excludes the full parent lineage and `pytest`, and returns `unknown` (`None`) on `AccessDenied` instead of faking `0`.
+3. **Focus polling (`A01` at `80.55 ms`):** Replaced fixed 80 ms check in `windows.py` and `browser.py` with bounded read-only polling (`50 ms` intervals, up to `1.5 s`, injectable clock/sleeper, at most ONE focus/state call per confirmation).
+4. **Arbitrary `existing[0]` / `wins[0]` removed:** Unified target selection across `open`, `focus`, `minimize`, `maximize`, and `restore` in `controller.py` and `windows.py` via explicit session-only pinning.
+5. **Dependencies & recovery:** `A06` now reports `BLOCKED` (prerequisite `A05`) instead of `FAIL`. Browser selection retries invalid input (`[1-1]`) instead of blocking B01–B10; `B02` pauses on `tabs=4, active=4` with privacy-safe tab-strip diagnostics; `browser.py` filters `Document`-hosted tab widgets, deduplicates wrappers, and rejects ambiguous strips.
+6. **Reporting & readiness:** Top-line summary now prints all 8 statuses (`PASS / FAIL / BLOCKED / SKIPPED / CANCELLED / UNVERIFIED / PARTIAL / UNSUPPORTED`), separates `scheduled / selected / evaluated / dispatched / verified`, records `prior_status` & `dirty_working_tree`, and refuses to mark subsets/dry-runs/skips as Phase 6 `READY`.
+
+Targeted retry commands:
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode preflight
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode apps-only
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode tabs-only
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode retry-blocked --report .\benchmarks\phase5_live_suite_20261228_075004.json --dry-run
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode retry-blocked --report .\benchmarks\phase5_live_suite_20261228_075004.json --confirm-timeout 30
+```
+
+## Phase 5.1 Automated Supervised Live Evaluation
+
+Use the single-command harness (never auto-confirms; requires `START` and typed `/confirm <id>` per mutating action; keeps system volume changes excluded):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode live-suite
+```
+
+Covers **45 cases**:
+- `A01–A12` — Live Calculator & Notepad open, visibility, focus, minimize/restore/maximize, and no-duplicate check.
+- `B01–B10` — Disposable Chrome/Edge window (`scripts/fixtures/tabs/{a,b,c}.html`), anonymous window selection, next/prev/select/wraparound, new tab (+1 check), immediate stop on wrong foreground window.
+- `C01–C08` — Battery %, charging status, available RAM, time, date, `17 × 23 = 391`, `divide that by 17 = 23`, and zero-LLM spy check.
+- `D01–D15` — Offline safety suite using isolated fake adapters (unknown/unapproved app, invalid/stale target, expiry, duplicate/wrong/cancelled confirm, ambiguity, negation, question keywords, disabled gate, shell refusal, concurrent confirm protection, disarm/forget).
+
+Writes privacy-safe timestamped reports (no titles, URLs, credentials, documents, or audio) to:
+- `benchmarks/phase5_live_suite_YYYYMMDD_HHMMSS.json`
+- `benchmarks/phase5_live_suite_YYYYMMDD_HHMMSS.md`
+
 ## Supervised live verification instructions (user-initiated)
 
 Prepare only harmless windows before running:

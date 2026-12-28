@@ -109,4 +109,15 @@ Microphone capture, push-to-talk audio, Whisper/Piper installation, spoken outpu
 - [docs/phase_3_report.md](docs/phase_3_report.md) — Phase 3 volatile session memory, token budgeting, zero-LLM utilities, cue timing & eval status
 - [docs/phase_3_5_report.md](docs/phase_3_5_report.md) — Phase 3.5 scoring integrity (`v2.0`), routing/utility fixes, RAM & readiness verdicts
 - [docs/phase_4_report.md](docs/phase_4_report.md) — Phase 4 local Piper British English TTS architecture, verification matrix & approval request
-- [docs/phase_5_report.md](docs/phase_5_report.md) — Phase 5 controlled Windows desktop automation, approval flow, support matrix & live test guide
+- [docs/phase_5_report.md](docs/phase_5_report.md) — Phase 5 controlled Windows desktop automation, approval flow, support matrix & live test guide (updated for Phase 5.1 `--mode live-suite`)
+
+### Phase 5.1 automated supervised live evaluation & targeted retry
+Run preflight, targeted subsets, or retry only unresolved IDs from a historical report without repeating passed checks (never auto-confirms; asks for `START` and typed `/confirm <id>` per mutating action; writes timestamped JSON + Markdown reports under `benchmarks/`):
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode preflight
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode apps-only
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode tabs-only
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode retry-blocked --report .\benchmarks\phase5_live_suite_20261228_075004.json --dry-run
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode retry-blocked --report .\benchmarks\phase5_live_suite_20261228_075004.json --confirm-timeout 30
+.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode live-suite
+```

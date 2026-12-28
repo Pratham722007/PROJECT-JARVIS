@@ -1,4 +1,4 @@
-"""Consolidated Phase 5 verification harness (safe & noninteractive by default).
+"""Consolidated Phase 5 / 5.1 verification harness (safe & noninteractive by default).
 
 Never auto-confirms, never arms live control on startup, and never touches the
 user's active desktop unless a supervised live mode is explicitly started.
@@ -81,22 +81,83 @@ def _live_instructions(mode: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="JARVIS Phase 5 verification runner.")
+    parser = argparse.ArgumentParser(description="JARVIS Phase 5 / 5.1 verification runner.")
     parser.add_argument(
         "--mode",
         choices=(
             "offline",
             "doctor",
             "simulate",
+            "preflight",
             "live-apps",
             "live-tabs",
             "live-audio",
             "voice-preview",
+            "live-suite",
+            "apps-only",
+            "tabs-only",
+            "retry-blocked",
         ),
         default="offline",
     )
+    parser.add_argument(
+        "--report-dir",
+        type=Path,
+        default=None,
+        help="Optional directory for timestamped reports (default: benchmarks/).",
+    )
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=None,
+        help="Historical Phase 5.1 JSON report path for --mode retry-blocked.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview selected cases and write a dry-run report without arming live control.",
+    )
+    parser.add_argument(
+        "--confirm-timeout",
+        type=float,
+        default=15.0,
+        help="Per-action confirmation timeout in seconds (3-60, default: 15).",
+    )
+    parser.add_argument(
+        "--include-skipped",
+        action="store_true",
+        help="Include SKIPPED cases when running --mode retry-blocked.",
+    )
+    parser.add_argument(
+        "--include-cancelled",
+        action="store_true",
+        help="Include CANCELLED cases when running --mode retry-blocked.",
+    )
     args = parser.parse_args()
     m = args.mode
+    if m == "preflight":
+        from jarvis.automation.live_suite import run_preflight
+
+        run_preflight(ROOT)
+        return 0
+    if m in {"live-suite", "apps-only", "tabs-only", "retry-blocked"}:
+        from jarvis.automation.live_suite import run_live_suite
+
+        try:
+            report, _, _ = run_live_suite(
+                ROOT,
+                mode=m,
+                report_dir=args.report_dir,
+                source_report_path=args.report,
+                dry_run=args.dry_run,
+                confirm_timeout_s=args.confirm_timeout,
+                include_skipped=args.include_skipped,
+                include_cancelled=args.include_cancelled,
+            )
+        except ValueError as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 2
+        return 0 if report.failed == 0 else 1
     if m == "offline":
         rc = _run([PY, "-m", "pytest", "-q"])
         rc |= _run([PY, "-m", "ruff", "check", "src", "tests", "scripts", "main.py"])
