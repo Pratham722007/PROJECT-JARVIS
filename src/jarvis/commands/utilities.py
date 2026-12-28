@@ -138,6 +138,10 @@ _FOLLOWUP_MATH_RE = re.compile(
     r"^(?P<op>divide|multiply|add|subtract|plus|minus|times)\s+"
     r"(?:that|it|the result)\s+(?:by|with|to|from)\s+(?P<rhs>.+)$"
 )
+# Narrow missing-left-operand follow-ups from voice/typed input (e.g. "divided by 17").
+_BARE_FOLLOWUP_MATH_RE = re.compile(
+    r"^(?:(?P<op>divided by|multiplied by|times|plus|minus)\s+(?P<rhs>.+))$"
+)
 _MATH_PREFIX_RE = re.compile(
     r"^(?:what(?:'s| is)|calculate|compute|evaluate|solve)\s+"
 )
@@ -528,6 +532,58 @@ def try_handle_utility(
             )
         except ValueError:
             return UtilityResult(handled=False)
+
+    # 5b. Narrow missing-left-operand follow-up (e.g., "divided by 17").
+    bare_fu = _BARE_FOLLOWUP_MATH_RE.match(lowered)
+    if bare_fu:
+        op_phrase = bare_fu.group("op")
+        rhs_norm = _normalize_math_expr(bare_fu.group("rhs"))
+        # Only treat as math follow-up when RHS is a clean numeric expression.
+        if re.search(r"\d", rhs_norm) and not re.search(r"[^\d.\s+\-*/()]", rhs_norm):
+            verb_map = {
+                "divided by": ("divide", "/"),
+                "multiplied by": ("multiply", "*"),
+                "times": ("multiply", "*"),
+                "plus": ("add", "+"),
+                "minus": ("subtract", "-"),
+            }
+            verb, symbol = verb_map[op_phrase]
+            if utility_state.last_number is None:
+                return UtilityResult(
+                    handled=True,
+                    kind="arithmetic",
+                    text=(
+                        f"Which number should I {verb} by {bare_fu.group('rhs').strip()}? "
+                        "Start with a calculation first."
+                    ),
+                    error=True,
+                )
+            prev = format(utility_state.last_number, "f")
+            expr = f"({prev}) {symbol} ({rhs_norm})"
+            try:
+                result = _SafeMathParser(expr).parse()
+                return UtilityResult(
+                    handled=True,
+                    kind="arithmetic",
+                    text=_format_decimal(result),
+                    new_number=result,
+                )
+            except (ZeroDivisionError, DivisionByZero):
+                return UtilityResult(
+                    handled=True,
+                    kind="arithmetic",
+                    text="Cannot divide by zero.",
+                    error=True,
+                    invalidate_utility=True,
+                )
+            except ValueError:
+                return UtilityResult(
+                    handled=True,
+                    kind="arithmetic",
+                    text="Could not parse that arithmetic follow-up. Please repeat the numbers.",
+                    error=True,
+                    invalidate_utility=True,
+                )
 
     # 6. Direct arithmetic ("What is 17 multiplied by 23?", "12 plus 3 times 4")
     has_math_prefix = bool(_MATH_PREFIX_RE.match(lowered))

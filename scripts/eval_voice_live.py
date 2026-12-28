@@ -109,6 +109,11 @@ def score_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
     hold_correct = 0
     neg_total = 0
     neg_false_sims = 0
+    blank_count = 0
+    invalid_stimuli = 0
+    cancelled_count = 0
+    technical_failures = 0
+    skipped_count = 0
     confusion: dict[str, int] = {
         "tab_as_tab": 0,
         "tab_as_step": 0,
@@ -121,7 +126,18 @@ def score_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
     route_latencies: list[float] = []
 
     for t in trials:
-        if t.get("skipped") or t.get("cancelled"):
+        status = t.get("status", "")
+        if t.get("skipped") or status == "skipped":
+            skipped_count += 1
+            continue
+        if t.get("cancelled") or status == "cancelled":
+            cancelled_count += 1
+            continue
+        if status == "technical_failure":
+            technical_failures += 1
+            continue
+        if t.get("stimulus_valid") is False or status == "invalid_stimulus":
+            invalid_stimuli += 1
             continue
         actual_norm = normalize_for_eval(t.get("transcript", ""))
         expected_norm = normalize_for_eval(t["expected_phrase"])
@@ -135,6 +151,8 @@ def score_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
             continue
 
         valid_count += 1
+        if not actual_norm or status == "blank":
+            blank_count += 1
         ref_w = expected_norm.split()
         hyp_w = actual_norm.split()
         total_ref_words += len(ref_w)
@@ -176,12 +194,20 @@ def score_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
             route_latencies.append(float(t["route_ms"]))
 
     return {
+        "schema_version": "2.0",
         "valid_trials": valid_count,
         "exact_match": f"{exact_matches}/{valid_count}",
         "wer": round(total_edits / total_ref_words, 4) if total_ref_words else None,
+        "total_edits": total_edits,
+        "total_ref_words": total_ref_words,
         "actionable_accuracy": f"{act_correct}/{act_total}",
         "held_out_actionable_accuracy": f"{hold_correct}/{hold_total}",
         "negative_false_simulations": f"{neg_false_sims}/{neg_total}",
+        "blank_count": blank_count,
+        "invalid_stimuli": invalid_stimuli,
+        "cancelled_count": cancelled_count,
+        "skipped_count": skipped_count,
+        "technical_failures": technical_failures,
         "tab_step_confusion": confusion,
         "median_stt_s": round(statistics.median(stt_latencies), 3) if stt_latencies else None,
         "worst_stt_s": round(max(stt_latencies), 3) if stt_latencies else None,
@@ -238,6 +264,7 @@ def _run_live_eval(
     *,
     language: str,
     sanity_only: bool,
+    controls_only: bool,
     seed: int,
     save_report: bool,
 ) -> int:
@@ -269,7 +296,9 @@ def _run_live_eval(
     )
 
     queue_items: list[tuple[EvalItem, int]]
-    if sanity_only:
+    if controls_only:
+        queue_items = [(item, 1) for item in NEGATIVE_CONTROLS]
+    elif sanity_only:
         queue_items = [(FIXED_SET[0], 1), (FIXED_SET[10], 1), (FIXED_SET[9], 1)]
     else:
         queue_items = [(item, take) for take in (1, 2, 3) for item in FIXED_SET]
@@ -284,7 +313,9 @@ def _run_live_eval(
 
     trials: list[dict[str, Any]] = []
     for idx, (item, take) in enumerate(queue_items, start=1):
-        print(f"[{idx}/{len(queue_items)}] Say: {item.prompt}  (take {take})")
+        is_no_speech = item.prompt.startswith("[")
+        cue_note = " (DO NOT SPEAK — stay silent!)" if is_no_speech else ""
+        print(f"[{idx}/{len(queue_items)}] Say: {item.prompt}  (take {take}){cue_note}")
         cmd = input("  Press Enter to start, 's' to skip, or 'q' to quit: ").strip().lower()
         if cmd == "q":
             break
@@ -400,6 +431,11 @@ def main() -> int:
         help="Run interactive user-initiated microphone evaluation (no audio retained).",
     )
     parser.add_argument("--sanity", action="store_true", help="Short 3-phrase sanity pass first.")
+    parser.add_argument(
+        "--controls-only",
+        action="store_true",
+        help="Run only the 6 negative controls (silence, noise, negations, quoted phrases).",
+    )
     parser.add_argument("--language", choices=("auto", "en", "hi"), default="en")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-save", action="store_true")
@@ -410,6 +446,7 @@ def main() -> int:
     return _run_live_eval(
         language=args.language,
         sanity_only=args.sanity,
+        controls_only=args.controls_only,
         seed=args.seed,
         save_report=not args.no_save,
     )

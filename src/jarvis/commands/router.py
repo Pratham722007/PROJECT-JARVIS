@@ -123,6 +123,12 @@ _FOCUS_APP_RE = re.compile(
 )
 
 
+# Quoted / meta-phrase requests must stay questions (never simulate a command).
+_QUOTED_PHRASE_RE = re.compile(
+    r"^(?:say|repeat|quote|read|pronounce)\s+(?:the\s+)?(?:words?|phrases?|sentence)\b"
+)
+# Bare politeness-only fragments (e.g., "Please.") are unclear speech, not questions.
+_POLITE_ONLY_RE = re.compile(r"^(?:please|kindly|thanks|thank you|excuse me|sorry)[.!,?]*$")
 # Negated commands MUST NEVER trigger a simulated or real action.
 _NEGATION_PREFIX_RE = re.compile(
     r"^(?:do not|don't|dont|never|please do not|please don't|stop trying to)\s+"
@@ -233,6 +239,19 @@ class CommandRouter:
                 mode="clarification",
                 message="Please enter a question or command.",
             )
+
+        # 0b. Bare politeness fragment (e.g. early-cue "Please.") asks to repeat, zero LLM.
+        if _POLITE_ONLY_RE.match(raw_stripped.lower()):
+            return self._finish(
+                start,
+                CommandIntent.CLARIFICATION,
+                mode="clarification",
+                message="Please repeat or clarify what you'd like me to do.",
+            )
+
+        # 0c. Quoted/meta-phrase requests (e.g. "Say the words next tab") stay questions.
+        if _QUOTED_PHRASE_RE.match(normalized):
+            return self._finish(start, CommandIntent.QUESTION, mode="chat")
 
         # 1. Explicit informational questions stay questions even if they mention commands.
         if is_explicit_question or _QUESTION_PREFIX_RE.match(normalized):

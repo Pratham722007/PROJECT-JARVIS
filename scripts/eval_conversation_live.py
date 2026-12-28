@@ -104,6 +104,45 @@ CONVERSATION_CASES: tuple[ConvCase, ...] = (
 )
 
 
+def build_summary(
+    *,
+    model: str,
+    total_cases: int,
+    case_results: list[dict[str, Any]],
+    ttfts: list[float],
+) -> dict[str, Any]:
+    """Build v2.0 schema distinguishing scheduled/attempted/blocked/evaluated (0 eval -> N/A)."""
+    attempted = len(case_results)
+    blocked = sum(1 for c in case_results if c.get("status") == "blocked")
+    passed = sum(1 for c in case_results if c.get("status") == "pass")
+    failed = sum(1 for c in case_results if c.get("status") == "fail")
+    evaluated = passed + failed
+    answered = evaluated
+    unattempted = max(0, total_cases - attempted)
+    accuracy = round(passed / evaluated, 4) if evaluated > 0 else None
+    accuracy_display = (
+        f"{passed}/{evaluated} ({accuracy * 100:.1f}%)" if accuracy is not None else "N/A"
+    )
+    return {
+        "schema_version": "2.0",
+        "timestamp_utc": datetime.now(UTC).isoformat(),
+        "model": model,
+        "scheduled": total_cases,
+        "attempted": attempted,
+        "blocked": blocked,
+        "unattempted": unattempted,
+        "answered": answered,
+        "evaluated": evaluated,
+        "passed": passed,
+        "failed": failed,
+        "accuracy": accuracy,
+        "accuracy_display": accuracy_display,
+        "median_ttft_s": round(statistics.median(ttfts), 3) if ttfts else None,
+        "worst_ttft_s": round(max(ttfts), 3) if ttfts else None,
+        "cases": case_results,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Phase 3 10-case conversation eval.")
     parser.add_argument(
@@ -172,16 +211,12 @@ def main() -> int:
         )
         print(f"[{case.id}] {'PASS' if ok else 'FAIL'} ({reply.wall_time_s:.2f}s)")
 
-    summary = {
-        "timestamp_utc": datetime.now(UTC).isoformat(),
-        "model": config.ollama.model,
-        "total_cases": len(CONVERSATION_CASES),
-        "passed": passed,
-        "blocked": blocked,
-        "median_ttft_s": round(statistics.median(ttfts), 3) if ttfts else None,
-        "worst_ttft_s": round(max(ttfts), 3) if ttfts else None,
-        "cases": results,
-    }
+    summary = build_summary(
+        model=config.ollama.model,
+        total_cases=len(CONVERSATION_CASES),
+        case_results=results,
+        ttfts=ttfts,
+    )
     print(json.dumps(summary, indent=2))
     if not args.no_save:
         out = config.benchmarks_dir / (

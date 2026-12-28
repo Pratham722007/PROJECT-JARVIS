@@ -2,6 +2,19 @@
 
 All notable changes to PROJECT JARVIS will be documented in this file.
 
+## [0.3.5-dev] - 2026-12-28 (Phase 3.5 Reliability & Scoring Integrity)
+
+### Fixed
+- Bare missing-left-operand follow-up math (`"divided by 17"` in `utilities.py`): computes from valid recent numeric result (`391 -> 23`) and returns a friendly missing-number prompt after `/forget`/`/new` instead of `"Unexpected token '/'"`.
+- Bare politeness fragments (`"Please."` in `router.py`): now return `CLARIFICATION` instead of calling the LLM.
+- Quoted/meta phrases (`"Say the words next tab"` in `router.py`): now stay `QUESTION` and never simulate a command.
+
+### Added
+- `v2.0` eval scoring schemas (`eval_conversation_live.py`: `scheduled`/`attempted`/`blocked`/`unattempted`/`answered`/`evaluated`/`accuracy: null ("N/A")`; `eval_voice_live.py`: `blank_count`/`invalid_stimuli`/`total_edits`/`total_ref_words` + `--controls-only`).
+- Consolidated runner `scripts/verify_phase35.py` (default `offline`).
+- Regression tests in `tests/test_phase35_regressions.py` (`146` total passing).
+- Report: `docs/phase_3_5_report.md`.
+
 ## [0.3.0-dev] - 2026-12-28 (Phase 3 Session Memory, Utilities & Cue Fix)
 
 ### Added
