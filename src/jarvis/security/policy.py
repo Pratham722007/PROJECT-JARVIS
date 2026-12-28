@@ -14,6 +14,8 @@ ALLOWED_APPLICATIONS: dict[str, str] = {
     "notepad": "Notepad",
     "calculator": "Calculator",
     "chrome": "Google Chrome",
+    "edge": "Microsoft Edge",
+    "spotify": "Spotify",
 }
 
 # Mapping of common user phrases / aliases to canonical allowlist keys.
@@ -24,6 +26,9 @@ APPLICATION_ALIASES: dict[str, str] = {
     "calc": "calculator",
     "chrome": "chrome",
     "google chrome": "chrome",
+    "edge": "edge",
+    "microsoft edge": "edge",
+    "spotify": "spotify",
 }
 
 DEFAULT_PERMISSION_RULES: dict[CommandIntent, PermissionRule] = {
@@ -95,7 +100,91 @@ DEFAULT_PERMISSION_RULES: dict[CommandIntent, PermissionRule] = {
         risk=RiskCategory.LOW_RISK_NAVIGATION,
         requires_confirmation=False,
         simulation_supported=True,
-        description="Switch to the previous application (simulation only in Phase 1).",
+        description="Switch to the previous application (simulation default; /confirm in Phase 5).",
+    ),
+    CommandIntent.MINIMIZE_WINDOW: PermissionRule(
+        intent=CommandIntent.MINIMIZE_WINDOW,
+        risk=RiskCategory.LOW_RISK_NAVIGATION,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Minimize an approved target window.",
+    ),
+    CommandIntent.MAXIMIZE_WINDOW: PermissionRule(
+        intent=CommandIntent.MAXIMIZE_WINDOW,
+        risk=RiskCategory.LOW_RISK_NAVIGATION,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Maximize an approved target window.",
+    ),
+    CommandIntent.RESTORE_WINDOW: PermissionRule(
+        intent=CommandIntent.RESTORE_WINDOW,
+        risk=RiskCategory.LOW_RISK_NAVIGATION,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Restore an approved target window.",
+    ),
+    CommandIntent.SHOW_DESKTOP: PermissionRule(
+        intent=CommandIntent.SHOW_DESKTOP,
+        risk=RiskCategory.LOW_RISK_NAVIGATION,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Show desktop (simulation-only unless one-way state is verifiable).",
+    ),
+    CommandIntent.SELECT_TAB: PermissionRule(
+        intent=CommandIntent.SELECT_TAB,
+        risk=RiskCategory.LOW_RISK_NAVIGATION,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Select a numbered tab in the pinned browser.",
+    ),
+    CommandIntent.NEW_TAB: PermissionRule(
+        intent=CommandIntent.NEW_TAB,
+        risk=RiskCategory.LOW_RISK_NAVIGATION,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Open one blank tab in the pinned browser.",
+    ),
+    CommandIntent.REOPEN_CLOSED_TAB: PermissionRule(
+        intent=CommandIntent.REOPEN_CLOSED_TAB,
+        risk=RiskCategory.SENSITIVE,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Reopen last closed tab (gated; simulation-only by default).",
+    ),
+    CommandIntent.VOLUME_UP: PermissionRule(
+        intent=CommandIntent.VOLUME_UP,
+        risk=RiskCategory.LOW_RISK_NAVIGATION,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Raise default Windows playback volume by bounded step.",
+    ),
+    CommandIntent.VOLUME_DOWN: PermissionRule(
+        intent=CommandIntent.VOLUME_DOWN,
+        risk=RiskCategory.LOW_RISK_NAVIGATION,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Lower default Windows playback volume by bounded step.",
+    ),
+    CommandIntent.MUTE_SYSTEM: PermissionRule(
+        intent=CommandIntent.MUTE_SYSTEM,
+        risk=RiskCategory.LOW_RISK_NAVIGATION,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Mute default Windows playback endpoint.",
+    ),
+    CommandIntent.UNMUTE_SYSTEM: PermissionRule(
+        intent=CommandIntent.UNMUTE_SYSTEM,
+        risk=RiskCategory.SENSITIVE,
+        requires_confirmation=True,
+        simulation_supported=True,
+        description="Unmute default Windows playback endpoint (requires confirmation).",
+    ),
+    CommandIntent.BATTERY_STATUS: PermissionRule(
+        intent=CommandIntent.BATTERY_STATUS,
+        risk=RiskCategory.READ_ONLY,
+        requires_confirmation=False,
+        simulation_supported=True,
+        description="Read local battery percentage and charging state.",
     ),
     CommandIntent.QUESTION: PermissionRule(
         intent=CommandIntent.QUESTION,

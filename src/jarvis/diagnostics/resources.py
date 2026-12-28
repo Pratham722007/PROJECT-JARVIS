@@ -240,6 +240,57 @@ def can_load_speech_engine(
     )
 
 
+def can_run_tts(
+    snapshot: MemorySnapshot | None = None,
+    *,
+    performance_config: PerformanceConfig | None = None,
+) -> MemoryDecision:
+    """Independent RAM check for local Piper TTS (separate from 4.00 GiB LLM guard)."""
+    cfg = performance_config or PerformanceConfig()
+    snap = snapshot if snapshot is not None else get_memory_snapshot(cfg)
+    threshold_bytes = cfg.tts_min_available_mb * BYTES_PER_MIB
+
+    if not cfg.monitor_resources:
+        return MemoryDecision(
+            allowed=True,
+            action="tts_synthesis",
+            reason="Resource monitoring disabled.",
+            available_bytes=snap.available_bytes,
+            threshold_bytes=threshold_bytes,
+            status=snap.status,
+        )
+    if snap.status == MemoryStatus.UNKNOWN:
+        return MemoryDecision(
+            allowed=False,
+            action="tts_synthesis",
+            reason="Cannot verify available RAM for TTS (psutil unavailable). Keeping text-only.",
+            available_bytes=0,
+            threshold_bytes=threshold_bytes,
+            status=snap.status,
+        )
+    if snap.available_bytes < threshold_bytes:
+        return MemoryDecision(
+            allowed=False,
+            action="tts_synthesis",
+            reason=(
+                f"Low RAM ({snap.available_gib:.2f} GiB free < "
+                f"{threshold_bytes / BYTES_PER_MIB:.0f} MiB TTS threshold). "
+                "Speech output skipped; text reply remains available."
+            ),
+            available_bytes=snap.available_bytes,
+            threshold_bytes=threshold_bytes,
+            status=snap.status,
+        )
+    return MemoryDecision(
+        allowed=True,
+        action="tts_synthesis",
+        reason="Sufficient RAM for local Piper TTS synthesis.",
+        available_bytes=snap.available_bytes,
+        threshold_bytes=threshold_bytes,
+        status=snap.status,
+    )
+
+
 def evaluate_llm_policy(
     snapshot: MemorySnapshot,
     *,

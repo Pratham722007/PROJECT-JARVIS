@@ -57,6 +57,23 @@ CONVERSATION_CASES: tuple[ConvCase, ...] = (
         False,
         "Which was second?",
         ("glass",),
+        must_not_contain=("copper",),
+    ),
+    ConvCase(
+        "C04b",
+        ("The two options are glass and copper, in that order.",),
+        False,
+        "Which was second?",
+        ("copper",),
+        must_not_contain=("glass",),
+    ),
+    ConvCase(
+        "C04c",
+        ("The two options are amber and slate, in that order.",),
+        False,
+        "Which was second?",
+        ("slate",),
+        must_not_contain=("amber",),
     ),
     ConvCase(
         "C05",

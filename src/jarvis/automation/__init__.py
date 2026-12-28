@@ -1,4 +1,9 @@
-"""Future desktop and browser automation adapters (Phase 5 pywinauto, Phase 6 Playwright).
+"""Phase 5 controlled, supervised Windows desktop automation (always starts disarmed).
 
-Intentionally unimplemented in Phase 1. Real desktop actions remain disabled and simulated only.
+No live desktop actions execute on import, startup, diagnostics, or default tests.
 """
+
+from jarvis.automation.controller import AutomationController
+from jarvis.automation.results import ActionPlan, ActionStatus, ExecutionResult
+
+__all__ = ["ActionPlan", "ActionStatus", "AutomationController", "ExecutionResult"]

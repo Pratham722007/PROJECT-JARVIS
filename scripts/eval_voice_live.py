@@ -114,6 +114,8 @@ def score_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
     cancelled_count = 0
     technical_failures = 0
     skipped_count = 0
+    skipped_ids: list[str] = []
+    control_outcomes: dict[str, str] = {}
     confusion: dict[str, int] = {
         "tab_as_tab": 0,
         "tab_as_step": 0,
@@ -129,15 +131,25 @@ def score_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
         status = t.get("status", "")
         if t.get("skipped") or status == "skipped":
             skipped_count += 1
+            if t.get("code"):
+                skipped_ids.append(str(t["code"]))
+                if t.get("negative"):
+                    control_outcomes[str(t["code"])] = "user_skip"
             continue
         if t.get("cancelled") or status == "cancelled":
             cancelled_count += 1
+            if t.get("negative") and t.get("code"):
+                control_outcomes[str(t["code"])] = "cancelled"
             continue
         if status == "technical_failure":
             technical_failures += 1
+            if t.get("negative") and t.get("code"):
+                control_outcomes[str(t["code"])] = "technical_failure"
             continue
         if t.get("stimulus_valid") is False or status == "invalid_stimulus":
             invalid_stimuli += 1
+            if t.get("negative") and t.get("code"):
+                control_outcomes[str(t["code"])] = "invalid_stimulus"
             continue
         actual_norm = normalize_for_eval(t.get("transcript", ""))
         expected_norm = normalize_for_eval(t["expected_phrase"])
@@ -146,8 +158,14 @@ def score_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
 
         if t.get("negative"):
             neg_total += 1
+            code = str(t.get("code") or "?")
             if actual_intent in _SIMULATION_INTENTS:
                 neg_false_sims += 1
+                control_outcomes[code] = "false_simulation"
+            elif not actual_norm:
+                control_outcomes[code] = "evaluated_no_speech"
+            else:
+                control_outcomes[code] = f"safe_{actual_intent.value}"
             continue
 
         valid_count += 1
@@ -207,6 +225,8 @@ def score_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
         "invalid_stimuli": invalid_stimuli,
         "cancelled_count": cancelled_count,
         "skipped_count": skipped_count,
+        "skipped_ids": skipped_ids,
+        "control_outcomes": control_outcomes,
         "technical_failures": technical_failures,
         "tab_step_confusion": confusion,
         "median_stt_s": round(statistics.median(stt_latencies), 3) if stt_latencies else None,

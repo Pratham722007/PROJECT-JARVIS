@@ -19,6 +19,14 @@
 - **Subprocess safety:** `WhisperCppEngine` invokes a fixed executable path with an explicit argument list, `shell=False`, finite timeout, and deletes owned temp WAV/JSON/TXT files in `finally`.
 - **No audio retention:** Recordings stay in memory and are discarded on completion, cancel, timeout, or exit.
 
+## Phase 5 supervised Windows automation boundaries
+- **Cold start defaults to simulation:** `AutomationController` always initializes with `armed = False`, ignoring persisted config, CLI flags, voice text, and LLM output. Persisted `config/default.toml` remains `enabled = false`, `dry_run = true`, `allow_shell = false`.
+- **Session opt-in + single-use typed confirmation:** Live execution requires typed `/control on` for the current interactive session followed by typed `/confirm <id>` matching the exact numeric ID of the single immutable pending `ActionPlan` (`15 s` expiry, consumed under `_exec_lock`, zero blind retries). `/simulate` never dispatches even when armed.
+- **Target & identity verification:** Window operations recheck `HWND`, `PID`, and process `create_time` (preventing handle reuse); audio operations bind `endpoint_id` and abort on external volume changes; browser tab actions inspect `Tab`/`TabItem` chrome controls only (never URLs, page content, cookies, history, or CDP ports).
+- **Privacy & allowlist:** Approved apps are strictly `notepad`, `calculator`, `chrome`, `edge`, and `spotify`, resolved from fixed OS/vendor paths (`shell=False`). Window titles are read in memory only to identify `ApplicationFrameHost.exe`-hosted Calculator and never stored or logged.
+- **Explicit refusals:** Closing apps/tabs, quitting processes, deleting/modifying files, typing credentials, PowerShell/CMD execution, chained multi-action requests, and spoken `"confirm <digits>"` are refused. `show_desktop` and `reopen_closed_tab` are honestly gated `UNSUPPORTED` (simulation-only).
+- **Immediate disarm:** `/control off`, `/stop`, `/forget`, `/new`, `/reset`, and `/exit` disarm live control and invalidate pending plans. `/cancel` discards the pending plan.
+
 ## Future risk categories
 | Tier | Examples | Phase 1 Status |
 | :--- | :--- | :--- |

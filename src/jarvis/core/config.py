@@ -17,6 +17,9 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _VALID_ENVIRONMENTS = frozenset({"development", "testing", "production"})
 _VALID_SPEECH_LANGUAGES = frozenset({"auto", "en", "hi"})
+_VALID_TTS_MODES = frozenset({"sentence", "complete"})
+_VALID_TTS_OVERLAP_MODES = frozenset({"economy", "balanced", "text"})
+_VALID_TTS_FALLBACKS = frozenset({"text", "windows"})
 _UNSAFE_PATH_CHARS = (";", "&", "|", "`", "$", "\n", "\r")
 
 
@@ -95,6 +98,7 @@ class PerformanceConfig:
     min_warm_headroom_mb: int = 512
     audio_capture_min_available_mb: int = 256
     speech_min_available_mb: int = 768
+    tts_min_available_mb: int = 384
     maximum_parallel_requests: int = 1
     preload_model: bool = False
     max_history_messages: int = 10
@@ -127,6 +131,24 @@ class SpeechConfig:
     threads: int = 4
     temperature: float = 0.0
     wake_word_enabled: bool = False
+
+
+@dataclass(frozen=True)
+class TTSConfig:
+    """Phase 4 local speech output (Piper target voice; text fallback by default)."""
+
+    enabled: bool = False
+    profile: str = "jarvis_gb_high"
+    model_path: str = "models/piper/jarvis_gb_high/en_GB-jarvis-high.onnx"
+    config_path: str = "models/piper/jarvis_gb_high/en_GB-jarvis-high.onnx.json"
+    output_device: str = "default"
+    gain: float = 0.45
+    speed: float = 1.0
+    mode: str = "sentence"
+    overlap_mode: str = "economy"
+    fallback: str = "text"
+    max_queued_segments: int = 2
+    idle_release_seconds: int = 60
 
 
 @dataclass(frozen=True)
@@ -164,6 +186,7 @@ class JarvisConfig:
     ollama: OllamaConfig = field(default_factory=OllamaConfig)
     performance: PerformanceConfig = field(default_factory=PerformanceConfig)
     speech: SpeechConfig = field(default_factory=SpeechConfig)
+    tts: TTSConfig = field(default_factory=TTSConfig)
     automation: AutomationConfig = field(default_factory=AutomationConfig)
     privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
@@ -317,6 +340,7 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
     ollama_raw = raw.get("ollama", {})
     perf_raw = raw.get("performance", {})
     speech_raw = raw.get("speech", {})
+    tts_raw = raw.get("tts", {})
     auto_raw = raw.get("automation", {})
     privacy_raw = raw.get("privacy", {})
     log_raw = raw.get("logging", {})
@@ -326,6 +350,7 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         ("ollama", ollama_raw),
         ("performance", perf_raw),
         ("speech", speech_raw),
+        ("tts", tts_raw),
         ("automation", auto_raw),
         ("privacy", privacy_raw),
         ("logging", log_raw),
@@ -425,6 +450,13 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
             perf_raw.get("speech_min_available_mb", 768),
             minimum=128,
             maximum=8192,
+        ),
+        tts_min_available_mb=_require_int(
+            "performance",
+            "tts_min_available_mb",
+            perf_raw.get("tts_min_available_mb", 384),
+            minimum=128,
+            maximum=4096,
         ),
         maximum_parallel_requests=_require_int(
             "performance", "maximum_parallel_requests",
@@ -536,6 +568,61 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         ),
     )
 
+    tts_model_path = _require_str(
+        "tts",
+        "model_path",
+        tts_raw.get("model_path", "models/piper/jarvis_gb_high/en_GB-jarvis-high.onnx"),
+    )
+    tts_config_path = _require_str(
+        "tts",
+        "config_path",
+        tts_raw.get("config_path", "models/piper/jarvis_gb_high/en_GB-jarvis-high.onnx.json"),
+    )
+    if any(ch in tts_model_path for ch in _UNSAFE_PATH_CHARS) or any(
+        ch in tts_config_path for ch in _UNSAFE_PATH_CHARS
+    ):
+        raise SecurityPolicyError("[tts] model/config path contains prohibited characters.")
+
+    tts_mode = _require_str("tts", "mode", tts_raw.get("mode", "sentence")).lower()
+    if tts_mode not in _VALID_TTS_MODES:
+        raise ConfigError(
+            f"[tts].mode must be one of {sorted(_VALID_TTS_MODES)}, got {tts_mode!r}."
+        )
+    tts_overlap = _require_str(
+        "tts", "overlap_mode", tts_raw.get("overlap_mode", "economy")
+    ).lower()
+    if tts_overlap not in _VALID_TTS_OVERLAP_MODES:
+        raise ConfigError(
+            f"[tts].overlap_mode must be one of {sorted(_VALID_TTS_OVERLAP_MODES)}, "
+            f"got {tts_overlap!r}."
+        )
+    tts_fallback = _require_str("tts", "fallback", tts_raw.get("fallback", "text")).lower()
+    if tts_fallback not in _VALID_TTS_FALLBACKS:
+        raise ConfigError(
+            f"[tts].fallback must be one of {sorted(_VALID_TTS_FALLBACKS)}, got {tts_fallback!r}."
+        )
+
+    tts_cfg = TTSConfig(
+        enabled=_require_bool("tts", "enabled", tts_raw.get("enabled", False)),
+        profile=_require_str("tts", "profile", tts_raw.get("profile", "jarvis_gb_high")),
+        model_path=tts_model_path,
+        config_path=tts_config_path,
+        output_device=_require_str("tts", "output_device", tts_raw.get("output_device", "default")),
+        gain=_require_float("tts", "gain", tts_raw.get("gain", 0.45), minimum=0.0, maximum=1.0),
+        speed=_require_float("tts", "speed", tts_raw.get("speed", 1.0), minimum=0.5, maximum=2.0),
+        mode=tts_mode,
+        overlap_mode=tts_overlap,
+        fallback=tts_fallback,
+        max_queued_segments=_require_int(
+            "tts", "max_queued_segments", tts_raw.get("max_queued_segments", 2),
+            minimum=1, maximum=16,
+        ),
+        idle_release_seconds=_require_int(
+            "tts", "idle_release_seconds", tts_raw.get("idle_release_seconds", 60),
+            minimum=0, maximum=600,
+        ),
+    )
+
     auto_enabled = _require_bool("automation", "enabled", auto_raw.get("enabled", False))
     allow_shell = _require_bool("automation", "allow_shell", auto_raw.get("allow_shell", False))
     dry_run = _require_bool("automation", "dry_run", auto_raw.get("dry_run", True))
@@ -608,6 +695,7 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         ollama=ollama_cfg,
         performance=perf_cfg,
         speech=speech_cfg,
+        tts=tts_cfg,
         automation=auto_cfg,
         privacy=privacy_cfg,
         logging=log_cfg,

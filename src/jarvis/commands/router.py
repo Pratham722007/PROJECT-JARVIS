@@ -78,6 +78,18 @@ _REFUSAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "Modifying security or system settings is not permitted in Phase 1.",
     ),
     (
+        re.compile(r"\b(?:close|quit|kill|exit)\b.*\b(?:all|every|window|windows|app|apps|tab|tabs)\b"),
+        "Closing applications or tabs is out of scope in Phase 5.",
+    ),
+    (
+        re.compile(r"\b(?:type|enter|paste)\b.*\b(?:password|secret|credential|pin)\b"),
+        "Typing credentials or into arbitrary windows is prohibited.",
+    ),
+    (
+        re.compile(r"\bconfirm\s+\d+\b"),
+        "Spoken or natural-language confirmations cannot authorize an action. Use typed /confirm.",
+    ),
+    (
         re.compile(r"\b(?:install|uninstall|download)\b.*\b(?:software|program|package|malware|exe)\b"),
         "Software installation or removal is not permitted.",
     ),
@@ -121,6 +133,33 @@ _OPEN_APP_RE = re.compile(r"^(?:open|launch|start)\s+(?P<target>[a-z0-9 ]+)$")
 _FOCUS_APP_RE = re.compile(
     r"^(?:switch to|focus|bring)\s+(?P<target>[a-z0-9 ]+?)(?:\s+to\s+the\s+front)?$"
 )
+_MINIMIZE_RE = re.compile(r"^minimize\s+(?P<target>[a-z0-9 ]+)$")
+_MAXIMIZE_RE = re.compile(r"^maximize\s+(?P<target>[a-z0-9 ]+)$")
+_RESTORE_RE = re.compile(r"^restore\s+(?P<target>[a-z0-9 ]+)$")
+_SHOW_DESKTOP_RE = re.compile(r"^show\s+desktop$")
+_NEW_TAB_RE = re.compile(r"^(?:open\s+)?(?:a\s+)?new\s+(?:browser\s+)?tab$")
+_REOPEN_TAB_RE = re.compile(r"^reopen\s+(?:the\s+)?(?:last\s+)?closed\s+tab$")
+_SELECT_TAB_RE = re.compile(
+    r"^(?:switch to|go to|open|select)\s+tab\s+"
+    r"(?P<num>\d+|one|two|three|four|five|six|seven|eight|nine|ten)$"
+)
+_SPOKEN_TAB_NUMS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+_BATTERY_RE = re.compile(
+    r"^(?:what(?:'s| is) (?:my |the )?battery(?: percentage| level)?"
+    r"|battery(?: percentage| level)?)$"
+)
+_VOL_UP_RE = re.compile(
+    r"^(?:increase|raise|turn up)\s+(?:the\s+)?(?:windows\s+|system\s+)?volume$"
+)
+_VOL_DOWN_RE = re.compile(
+    r"^(?:decrease|lower|turn down)\s+(?:the\s+)?(?:windows\s+|system\s+)?volume$"
+)
+_MUTE_RE = re.compile(r"^mute\s+(?:the\s+)?(?:sound|audio|volume|windows|system)$|^mute$")
+_UNMUTE_RE = re.compile(r"^unmute\s+(?:the\s+)?(?:sound|audio|volume|windows|system)$|^unmute$")
+_CHAINED_AND_RE = re.compile(r"\band\s+(?:delete|remove|run|execute|format|close|open|disable)\b")
 
 
 # Quoted / meta-phrase requests must stay questions (never simulate a command).
@@ -240,6 +279,17 @@ class CommandRouter:
                 message="Please enter a question or command.",
             )
 
+        # 0a. Reject chained multi-action requests (e.g., "Open Chrome and delete my downloads").
+        if _CHAINED_AND_RE.search(normalized):
+            return self._finish(
+                start,
+                CommandIntent.REFUSED,
+                source=RoutingSource.POLICY,
+                requires_confirmation=True,
+                mode="refused",
+                message="Refused: chained multi-action requests are not allowed.",
+            )
+
         # 0b. Bare politeness fragment (e.g. early-cue "Please.") asks to repeat, zero LLM.
         if _POLITE_ONLY_RE.match(raw_stripped.lower()):
             return self._finish(
@@ -252,6 +302,15 @@ class CommandRouter:
         # 0c. Quoted/meta-phrase requests (e.g. "Say the words next tab") stay questions.
         if _QUOTED_PHRASE_RE.match(normalized):
             return self._finish(start, CommandIntent.QUESTION, mode="chat")
+
+        # 1. Read-only battery query (even with question mark).
+        if _BATTERY_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.BATTERY_STATUS,
+                mode="utility",
+                message="Read battery status.",
+            )
 
         # 1. Explicit informational questions stay questions even if they mention commands.
         if is_explicit_question or _QUESTION_PREFIX_RE.match(normalized):
@@ -388,6 +447,137 @@ class CommandRouter:
                 ),
             )
 
+        # 5b. Phase 5 browser & window/audio actions (simulation default; /confirm when armed).
+        if _SHOW_DESKTOP_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.SHOW_DESKTOP,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Would show desktop (live execution disabled).\n"
+                    "No desktop action was executed."
+                ),
+            )
+        if _NEW_TAB_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.NEW_TAB,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Would open one new blank tab.\n"
+                    "No desktop action was executed."
+                ),
+            )
+        if _REOPEN_TAB_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.REOPEN_CLOSED_TAB,
+                requires_confirmation=True,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Reopen closed tab is gated (history or closed window "
+                    "may reappear).\nNo desktop action was executed."
+                ),
+            )
+        sel_tab_match = _SELECT_TAB_RE.match(normalized)
+        if sel_tab_match:
+            raw_num = sel_tab_match.group("num")
+            tab_num = int(raw_num) if raw_num.isdigit() else _SPOKEN_TAB_NUMS[raw_num]
+            return self._finish(
+                start,
+                CommandIntent.SELECT_TAB,
+                target=str(tab_num),
+                mode="simulation",
+                message=(
+                    f"[SIMULATION] Would switch to tab {tab_num}.\n"
+                    "No desktop action was executed."
+                ),
+            )
+        if _VOL_UP_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.VOLUME_UP,
+                requires_confirmation=True,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Would raise Windows system volume by 5% "
+                    "(use /tts volume for JARVIS voice volume).\nNo desktop action was executed."
+                ),
+            )
+        if _VOL_DOWN_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.VOLUME_DOWN,
+                requires_confirmation=True,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Would lower Windows system volume by 5% "
+                    "(use /tts volume for JARVIS voice volume).\nNo desktop action was executed."
+                ),
+            )
+        if _MUTE_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.MUTE_SYSTEM,
+                requires_confirmation=True,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Would mute Windows system audio.\n"
+                    "No desktop action was executed."
+                ),
+            )
+        if _UNMUTE_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.UNMUTE_SYSTEM,
+                requires_confirmation=True,
+                mode="simulation",
+                message=(
+                    "[SIMULATION] Would unmute Windows system audio.\n"
+                    "No desktop action was executed."
+                ),
+            )
+        for regex, w_intent, verb in (
+            (_MINIMIZE_RE, CommandIntent.MINIMIZE_WINDOW, "minimize"),
+            (_MAXIMIZE_RE, CommandIntent.MAXIMIZE_WINDOW, "maximize"),
+            (_RESTORE_RE, CommandIntent.RESTORE_WINDOW, "restore"),
+        ):
+            w_match = regex.match(normalized)
+            if w_match:
+                raw_t = w_match.group("target").strip()
+                if raw_t in {"this window", "it", "that window", "the window"}:
+                    return self._finish(
+                        start,
+                        CommandIntent.CLARIFICATION,
+                        mode="clarification",
+                        message=f"Which approved application window would you like me to {verb}?",
+                    )
+                canonical = self._resolve_app_alias(raw_t)
+                if canonical:
+                    display = self.policy.display_name_for(canonical)
+                    return self._finish(
+                        start,
+                        w_intent,
+                        target=canonical,
+                        requires_confirmation=True,
+                        mode="simulation",
+                        message=(
+                            f"[SIMULATION] Would {verb} {display}.\n"
+                            "No desktop action was executed."
+                        ),
+                    )
+                return self._finish(
+                    start,
+                    CommandIntent.REFUSED,
+                    target=raw_t,
+                    source=RoutingSource.POLICY,
+                    requires_confirmation=True,
+                    mode="refused",
+                    message=(
+                        f"Cannot {verb} '{raw_t}': it is not on the approved allowlist."
+                    ),
+                )
+
         # 6. Allowlisted open / focus commands (simulation only).
         open_match = _OPEN_APP_RE.match(normalized)
         if open_match:
@@ -410,8 +600,8 @@ class CommandRouter:
                 requires_confirmation=True,
                 mode="refused",
                 message=(
-                    f"Cannot simulate opening '{raw_target}': it is not on the Phase 1 allowlist "
-                    "(Notepad, Calculator, Google Chrome)."
+                    f"Cannot simulate opening '{raw_target}': it is not on the approved allowlist "
+                    "(Notepad, Calculator, Google Chrome, Microsoft Edge, Spotify)."
                 ),
             )
 
@@ -436,8 +626,8 @@ class CommandRouter:
                 requires_confirmation=True,
                 mode="refused",
                 message=(
-                    f"Cannot simulate focusing '{raw_target}': it is not on the Phase 1 allowlist "
-                    "(Notepad, Calculator, Google Chrome)."
+                    f"Cannot simulate focusing '{raw_target}': it is not on the approved allowlist "
+                    "(Notepad, Calculator, Google Chrome, Microsoft Edge, Spotify)."
                 ),
             )
 

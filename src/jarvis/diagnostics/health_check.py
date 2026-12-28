@@ -247,6 +247,30 @@ def run_diagnostics(
         )
     )
 
+    from jarvis.speech.tts.piper import PiperTTSBackend
+
+    tts_model_p = config.project_root / config.tts.model_path
+    tts_cfg_p = config.project_root / config.tts.config_path
+    tts_status = PiperTTSBackend(model_path=tts_model_p, config_path=tts_cfg_p).get_status()
+    checks.append(
+        DiagnosticCheck(
+            name="Voice output (Phase 4 Piper TTS)",
+            status=DiagnosticStatus.OK if tts_status.ready else DiagnosticStatus.DISABLED,
+            value=(
+                f"Ready ({tts_status.profile_id}, {tts_status.sample_rate_hz} Hz)"
+                if tts_status.ready
+                else f"Pending setup ({tts_status.profile_id}; text-only fallback)"
+            ),
+            detail=(
+                f"piper={'yes' if tts_status.runtime_installed else 'no'}, "
+                f"onnx={'yes' if tts_status.model_present else 'no'}, "
+                f"json={'yes' if tts_status.config_present else 'no'}, "
+                f"hash_verified={'yes' if tts_status.hash_verified else 'no'}, "
+                f"enabled={config.tts.enabled}, heard=not_verified_by_doctor"
+            ),
+        )
+    )
+
     checks.append(
         DiagnosticCheck(
             name="Privacy / cloud mode",

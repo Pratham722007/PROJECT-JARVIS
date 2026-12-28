@@ -15,6 +15,20 @@ JARVIS Phase 1 minimizes external dependencies and relies heavily on the Python 
 
 Transitive packages installed automatically: `colorama` (BSD-3-Clause), `iniconfig` (MIT), `packaging` (Apache-2.0 / BSD-2-Clause), `pluggy` (MIT), `pygments` (BSD-2-Clause), `cffi` (MIT), `pycparser` (BSD-3-Clause).
 
+## Phase 4 TTS dependencies (installed in `.venv/` / `models/piper/`)
+- **`piper-tts==1.9.2`**: `cp39-abi3-win_amd64` wheel (`33.19 MiB`), **`GPL-3.0-or-later`** (separate from model card). Runtime deps: `onnxruntime==1.32.0` (MIT, CPU), `pathvalidate==3.3.1` (MIT), `protobuf==7.37.1`, `flatbuffers==26.12.11`.
+- **`vishalrao8/piper-jarvis-high`** (revision `1a5b9a7f2608f68d54599df24a89307d44f42145`): `en_GB-jarvis-high.onnx` (`63,516,687` B, MIT label, publisher-described independent non-commercial fan tribute, SHA-256 verified) + `en_GB-jarvis-high.onnx.json` (`4,860` B).
+
+## Phase 5 Windows automation dependencies (installed in `.venv/`)
+
+| Package | Installed Version | Scope | Purpose | License |
+| :--- | :--- | :--- | :--- | :--- |
+| `pywinauto` | `0.6.9` | Optional (`automation`) | UIA browser `Tab`/`TabItem` inspection & selection | BSD-3-Clause |
+| `pycaw` | `20260927` | Optional (`automation`) | Windows Core Audio endpoint volume & mute control | MIT (upstream; omitted in wheel metadata) |
+| `comtypes` | `1.5.1` | Transitive (`pycaw`) | COM bindings for Core Audio | MIT (upstream; omitted in wheel metadata) |
+| `pywin32` | `312` | Transitive (`pywinauto`) | Win32 API bindings | PSF |
+| `six` | `1.17.0` | Transitive (`pywinauto`) | Compatibility utilities | MIT |
+
 ## Explicitly excluded from Phase 1
 - PyTorch, TensorFlow, Transformers, CUDA / NVIDIA libraries
 - LangChain, multi-agent frameworks, vector databases, Docker, Kubernetes

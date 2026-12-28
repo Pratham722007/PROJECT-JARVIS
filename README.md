@@ -108,3 +108,5 @@ Microphone capture, push-to-talk audio, Whisper/Piper installation, spoken outpu
 - [docs/phase_2_5_report.md](docs/phase_2_5_report.md) — Phase 2.5 default-mic fix, Whisper profile benchmarks, routing safety & RAM audit
 - [docs/phase_3_report.md](docs/phase_3_report.md) — Phase 3 volatile session memory, token budgeting, zero-LLM utilities, cue timing & eval status
 - [docs/phase_3_5_report.md](docs/phase_3_5_report.md) — Phase 3.5 scoring integrity (`v2.0`), routing/utility fixes, RAM & readiness verdicts
+- [docs/phase_4_report.md](docs/phase_4_report.md) — Phase 4 local Piper British English TTS architecture, verification matrix & approval request
+- [docs/phase_5_report.md](docs/phase_5_report.md) — Phase 5 controlled Windows desktop automation, approval flow, support matrix & live test guide

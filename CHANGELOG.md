@@ -2,6 +2,34 @@
 
 All notable changes to PROJECT JARVIS will be documented in this file.
 
+## [0.5.0-dev] - 2026-12-28 (Phase 5 Supervised Windows Automation)
+
+### Added
+- Narrow policy-controlled `src/jarvis/automation/` subsystem (`results.py`, `catalog.py`, `targets.py`, `windows.py`, `browser.py`, `audio.py`, `controller.py`) with cold-start simulation default (`armed = False`), single-use `/confirm <id>` (`15 s` expiry, `_exec_lock`, zero blind retries), and HWND/PID/create-time/endpoint-ID revalidation.
+- Expanded allowlist to `notepad`, `calculator`, `chrome`, `edge`, and `spotify` (read-only discovery, no private paths or window titles persisted).
+- Phase 5 `CommandIntent` members, `SecurityPolicy` rules, and `CommandRouter` patterns for window state (`minimize`/`maximize`/`restore`), `show_desktop` (honestly gated `UNSUPPORTED`), browser tabs (`next`/`previous`/`select`/`new_tab`, `reopen_closed_tab` gated `UNSUPPORTED`), bounded Windows Core Audio (`±5%`, clamped `0–100`, `mute`/`unmute`), read-only battery status, and refusal guards for closing apps/tabs, credentials, chained commands, and spoken `"confirm <digits>"`.
+- CLI commands: `/control status|on|off|apps|target <chrome|edge|clear>`, `/simulate <cmd>`, `/confirm <id>`; `/cancel`, `/stop`, `/forget`, `/new`, `/reset`, and `/exit` invalidate pending actions.
+- Disposable offline tab fixtures (`scripts/fixtures/tabs/{a,b,c}.html`), consolidated runner (`scripts/verify_phase5.py`), and offline regression suite (`tests/test_automation.py`, `195` total pytest tests).
+- Installed in `.venv/`: `pywinauto==0.6.9`, `pycaw==20260927`, `comtypes==1.5.1`, `pywin32==312`, `six==1.17.0`.
+- Report: `docs/phase_5_report.md`.
+
+### Fixed
+- `src/jarvis/speech/tts/piper.py`: `is_piper_installed()` now uses `importlib.util.find_spec` instead of `import piper`, keeping startup lazy and eliminating the deprecation warning.
+- `src/jarvis/automation/controller.py`: refresh live `WindowIdentity` metadata before `set_window_state` so `ALREADY_SATISFIED` states are detected accurately; record prior foreground approved window as `_previous_app` instead of overwriting with the newly focused app.
+
+## [0.4.0-dev] - 2026-12-28 (Phase 4 Local Piper TTS Foundation)
+
+### Added
+- Modular lazy-loaded `src/jarvis/speech/tts/` subsystem (`base.py`, `segmenter.py`, `piper.py`, `windows.py`, `player.py`, `controller.py`) targeting pinned `vishalrao8/piper-jarvis-high` (`1a5b9a7f2608f68d54599df24a89307d44f42145`, SHA-256 verified before load, separate GPL-3.0-or-later runtime note).
+- `[tts]` configuration block in `config/default.toml`, `TTSConfig` validation in `config.py`, independent `can_run_tts()` (`384 MiB`) in `resources.py`, and `--doctor` TTS status check.
+- CLI controls: `/tts on`, `/tts off`, `/tts status`, `/tts voices`, `/tts voice <id>`, `/tts test`, `/tts volume <0-100>`, `/tts speed <0.5-2.0>`, `/tts stop`, with strict mic/speaker mutual exclusion and streamed-phrase playback.
+- Phase 3.5 evaluation updates: `skipped_ids` & per-control `control_outcomes` in `eval_voice_live.py`; strict C04 + reversed (`C04b`) & alternate-pair (`C04c`) checks in `eval_conversation_live.py`.
+- Consolidated runner `scripts/verify_phase4.py` and offline tests (`tests/test_tts_segmenter.py`, `tests/test_tts_piper_and_controller.py`).
+- Report: `docs/phase_4_report.md`.
+
+### Pending Approval
+- Installing `piper-tts==1.9.2` (`33.19 MiB`, GPL-3.0-or-later) + `onnxruntime`/`pathvalidate` in `.venv/` and downloading `en_GB-jarvis-high.onnx` (`60.57 MiB`) & `.onnx.json` (`4.86 kB`) to `models/piper/jarvis_gb_high/`.
+
 ## [0.3.5-dev] - 2026-12-28 (Phase 3.5 Reliability & Scoring Integrity)
 
 ### Fixed

@@ -55,6 +55,27 @@ Phase 2 voice controls (opt-in; text mode is default):
   /speech-benchmark  Run offline speech-pipeline verification checks
   /cancel            Cancel pending voice or AI work
 
+Phase 4 speech output (opt-in local Piper British English JARVIS voice):
+  /tts on            Enable local speech output for this session
+  /tts off           Disable speech output, stop playback, release voice
+  /tts status        Show active profile, hash status, rate, device & fallback
+  /tts voices        List validated local voices without downloading anything
+  /tts voice <id>    Select profile: jarvis_gb_high or windows_sapi
+  /tts test          Play one original short test sentence (user-initiated)
+  /tts volume <0-100> Set app-only gain (does NOT change Windows volume)
+  /tts speed <0.5-2.0> Set speaking cadence (1.0 = model-native length_scale)
+  /tts stop          Silence current speech (keeps text generation intact)
+
+Phase 5 supervised Windows controls (simulation is ALWAYS default on startup):
+  /control status    Show mode, pinned browser, pending plan & expiry
+  /control on        Explicit typed opt-in to supervised control (this session only)
+  /control off       Disarm immediately, clear pending actions, return to simulation
+  /control apps      List approved locally installed app aliases
+  /control target <chrome|edge|clear>  Pin or clear browser target for tab actions
+  /simulate <cmd>    Guaranteed preview with zero side effects (even when armed)
+  /confirm <id>      Approve the exact displayed pending action once
+  /cancel            Discard pending action or voice work
+
 Examples:
   What is artificial intelligence?
   Switch to Chrome
@@ -72,6 +93,37 @@ class _CliSessionState:
         self.voice_enabled = False
         self.language = config.speech.language
         self._pipeline: Any = None
+        self._tts: Any = None
+        self._automation: Any = None
+
+    def get_automation(self) -> Any:
+        if self._automation is None:
+            from jarvis.automation.controller import AutomationController
+
+            # Always starts disarmed regardless of config or CLI flags.
+            self._automation = AutomationController()
+        return self._automation
+
+    def get_tts(self) -> Any:
+        if self._tts is None:
+            from jarvis.speech.tts.controller import TTSController
+            from jarvis.speech.tts.piper import PiperTTSBackend
+
+            backend = PiperTTSBackend(
+                model_path=self.config.project_root / self.config.tts.model_path,
+                config_path=self.config.project_root / self.config.tts.config_path,
+            )
+            self._tts = TTSController(
+                self.config.tts,
+                self.config.performance,
+                backend=backend,
+            )
+        return self._tts
+
+    def shutdown_tts(self) -> None:
+        if self._tts is not None:
+            self._tts.shutdown()
+            self._tts = None
 
     def get_pipeline(self) -> Any:
         if self._pipeline is None:
@@ -106,7 +158,7 @@ def _build_banner(config: JarvisConfig) -> str:
         "Inference      : Local\n"
         "Automation     : Simulation only\n"
         "Voice Input    : Opt-in (/voice — text mode active)\n"
-        "Voice Output   : Disabled (Phase 4)\n"
+        f"Voice Output   : {'Enabled' if config.tts.enabled else 'Opt-in (/tts on)'}\n"
         "\n"
         "Type /help to view available commands.\n"
     )
@@ -294,6 +346,9 @@ def _run_interactive_listen(session: _CliSessionState) -> str:
 
     pipeline = session.get_pipeline()
     pipeline.language = session.language
+    # Strict mic/speaker mutual exclusion: abort any playback before opening mic!
+    if session._tts is not None:
+        session._tts.prepare_for_microphone()
     stop_event = threading.Event()
     print(
         f"Ready to record up to {cfg.speech.max_recording_seconds}s "
@@ -338,7 +393,20 @@ def _run_interactive_listen(session: _CliSessionState) -> str:
     if result.error:
         return result.error
     if result.reply is not None and not streamed:
+        # Voice-originated desktop actions go through supervised preview (never auto-dispatch).
+        if result.transcript:
+            handled, disp, spk = _route_through_automation(
+                result.transcript, session, source="voice"
+            )
+            if handled:
+                if session._tts is not None and session._tts.enabled:
+                    session._tts.speak_text(spk)
+                return disp
+        if session._tts is not None and session._tts.enabled:
+            session._tts.speak_text(result.reply.text)
         return result.reply.text
+    if streamed and session._tts is not None and session._tts.enabled and result.reply is not None:
+        session._tts.speak_text(result.reply.text)
     return ""
 
 
@@ -376,6 +444,203 @@ def _run_mic_level_test(config: JarvisConfig) -> str:
     )
 
 
+def _route_through_automation(
+    text: str,
+    session: _CliSessionState,
+    *,
+    source: str = "typed",
+    force_simulate: bool = False,
+) -> tuple[bool, str, str]:
+    """Handle Phase 5 desktop intents & battery status cleanly via AutomationController.
+
+    Returns (handled, display_text, spoken_text).
+    """
+    decision = session.assistant.router.route(text)
+    if decision.intent.value == "battery_status":
+        from jarvis.automation.audio import read_battery_status
+
+        msg = read_battery_status()
+        return True, msg, msg
+
+    intent_name = decision.intent.value
+    if intent_name == "select_tab":
+        raw_tab = decision.target or ""
+        tab_index = int(raw_tab) if raw_tab.isdigit() else 0
+        mapped: tuple[str, str | None, dict[str, Any]] | None = (
+            "select_tab",
+            None,
+            {"tab_index": tab_index},
+        )
+    else:
+        action_map: dict[str, tuple[str, str | None, dict[str, Any]]] = {
+            "open_application": ("open_application", decision.target, {}),
+            "focus_application": ("focus_application", decision.target, {}),
+            "previous_application": ("previous_application", None, {}),
+            "minimize_window": ("minimize_window", decision.target, {}),
+            "maximize_window": ("maximize_window", decision.target, {}),
+            "restore_window": ("restore_window", decision.target, {}),
+            "show_desktop": ("show_desktop", None, {}),
+            "next_tab": ("next_tab", None, {}),
+            "previous_tab": ("previous_tab", None, {}),
+            "new_tab": ("new_tab", None, {}),
+            "reopen_closed_tab": ("reopen_closed_tab", None, {}),
+            "volume_up": ("volume_up", None, {}),
+            "volume_down": ("volume_down", None, {}),
+            "mute_system": ("mute_system", None, {}),
+            "unmute_system": ("unmute_system", None, {}),
+        }
+        mapped = action_map.get(intent_name)
+    if mapped is None:
+        return False, "", ""
+
+    act_name, target_app, act_args = mapped
+    ctrl = session.get_automation()
+    res = ctrl.propose(
+        act_name,
+        target_app=target_app,
+        args=act_args,
+        source=source,
+        force_simulate=force_simulate,
+    )
+    return True, res.message, res.speech_text
+
+
+def _handle_control_command(args: list[str], session: _CliSessionState) -> str:
+    """Trusted typed-only /control command dispatcher (never callable by speech or LLM)."""
+    if not args:
+        args = ["status"]
+    sub = args[0].strip().lower()
+    ctrl = session.get_automation()
+
+    if sub == "status":
+        return ctrl.status_text()
+    if sub == "on":
+        return ctrl.arm()
+    if sub == "off":
+        return ctrl.disarm()
+    if sub == "apps":
+        return ctrl.list_apps_text()
+    if sub == "target":
+        if len(args) < 2:
+            return "Usage: /control target chrome | edge | clear"
+        tgt = args[1].strip().lower()
+        if tgt == "clear":
+            return ctrl.clear_target()
+        return ctrl.set_browser_target(tgt)
+    return f"Unknown /control subcommand {sub!r}. Use: status, on, off, apps, target."
+
+
+def _handle_tts_command(args: list[str], session: _CliSessionState) -> str:
+    """Handle /tts subcommands strictly offline without downloads or surprise playback."""
+    from jarvis.speech.tts.base import JARVIS_GB_HIGH_PROFILE
+    from jarvis.speech.tts.piper import PiperTTSBackend
+    from jarvis.speech.tts.windows import WindowsSAPIBackend
+
+    if not args:
+        args = ["status"]
+    sub = args[0].strip().lower()
+    tts = session.get_tts()
+
+    if sub == "on":
+        st = tts.get_status()
+        if st is not None and not st.ready:
+            return (
+                f"Cannot enable '{tts.profile_id}': {st.detail}\n"
+                "Text mode remains active. Use /tts voices to inspect installed profiles."
+            )
+        tts.enable()
+        return (
+            f"Speech output enabled ({tts.profile_id}, gain={int(round(tts.gain * 100))}%, "
+            f"speed={tts.speed:.2f}). Type /tts off to disable."
+        )
+    if sub == "off":
+        tts.disable()
+        return "Speech output disabled, playback stopped, and voice resources released."
+    if sub == "stop":
+        tts.stop_playback()
+        return "Playback silenced (text conversation unchanged)."
+    if sub == "status":
+        st = tts.get_status()
+        if st is None:
+            return "TTS controller initialized with no backend."
+        return (
+            f"TTS enabled   : {'YES' if tts.enabled else 'NO (text-only mode)'}\n"
+            f"Active profile: {st.profile_id} ({st.backend_name})\n"
+            f"Ready         : {st.ready} (runtime={st.runtime_installed}, "
+            f"onnx={st.model_present}, json={st.config_present}, hash_ok={st.hash_verified})\n"
+            f"Sample rate   : {st.sample_rate_hz or 'unknown'} Hz | eSpeak={st.espeak_voice}\n"
+            f"App gain/speed: {int(round(tts.gain * 100))}% / {tts.speed:.2f}x (app-only)\n"
+            f"Output device : {session.config.tts.output_device}\n"
+            f"Policy state  : {tts.state.value} | Detail: {st.detail}"
+        )
+    if sub == "voices":
+        p_st = PiperTTSBackend(
+            model_path=session.config.project_root / session.config.tts.model_path,
+            config_path=session.config.project_root / session.config.tts.config_path,
+        ).get_status()
+        w_st = WindowsSAPIBackend(session.config.speech.voice).get_status()
+        return (
+            "Local TTS voice profiles (no downloads performed):\n"
+            f"  - {JARVIS_GB_HIGH_PROFILE.profile_id}: "
+            f"{'READY' if p_st.ready else 'NOT READY'} — {p_st.detail}\n"
+            f"  - windows_sapi: {'AVAILABLE (fallback only)' if w_st.ready else 'UNAVAILABLE'} — "
+            f"{w_st.espeak_voice}"
+        )
+    if sub == "voice":
+        if len(args) < 2:
+            return "Usage: /tts voice jarvis_gb_high | windows_sapi"
+        choice = args[1].strip().lower()
+        if choice == "jarvis_gb_high":
+            backend = PiperTTSBackend(
+                model_path=session.config.project_root / session.config.tts.model_path,
+                config_path=session.config.project_root / session.config.tts.config_path,
+            )
+            tts.set_backend(backend, "jarvis_gb_high")
+            return f"Selected target profile 'jarvis_gb_high' ({backend.get_status().detail})."
+        if choice == "windows_sapi":
+            backend = WindowsSAPIBackend(session.config.speech.voice)
+            tts.set_backend(backend, "windows_sapi")
+            return (
+                f"Selected fallback 'windows_sapi' ({session.config.speech.voice}). "
+                "Note: fallback does not satisfy the target Piper voice milestone."
+            )
+        return f"Unknown voice profile {choice!r}. Use /tts voices."
+    if sub == "volume":
+        if len(args) < 2:
+            return f"Current app-only TTS volume: {int(round(tts.gain * 100))}%"
+        try:
+            pct = int(args[1])
+        except ValueError:
+            return "Volume must be an integer between 0 and 100."
+        if not (0 <= pct <= 100):
+            return "Volume must be between 0 and 100."
+        tts.gain = pct / 100.0
+        return f"App-only TTS volume set to {pct}% (Windows volume unchanged)."
+    if sub == "speed":
+        if len(args) < 2:
+            return f"Current TTS speed: {tts.speed:.2f}x"
+        try:
+            spd = float(args[1])
+        except ValueError:
+            return "Speed must be a number between 0.5 and 2.0."
+        if not (0.5 <= spd <= 2.0):
+            return "Speed must be between 0.5 and 2.0."
+        tts.speed = spd
+        return f"TTS speaking speed set to {spd:.2f}x (1.0 = model-native cadence)."
+    if sub == "test":
+        st = tts.get_status()
+        if st is None or not st.ready:
+            return f"Cannot run /tts test: {st.detail if st else 'no backend'}."
+        sample = "The local voice system is ready. You can interrupt me at any time."
+        prev = tts.enabled
+        tts.enabled = True
+        tts.speak_text(sample)
+        tts.enabled = prev or tts.enabled
+        return f"Playing test phrase ({st.profile_id}, {int(round(tts.gain * 100))}% gain)."
+
+    return f"Unknown /tts subcommand {sub!r}. Type /help."
+
+
 def _handle_slash_command(
     raw_cmd: str,
     assistant: JarvisAssistant,
@@ -389,7 +654,10 @@ def _handle_slash_command(
     active_session = session if session is not None else _CliSessionState(config, assistant)
 
     if cmd in {"/exit", "/quit"}:
+        if active_session._automation is not None:
+            active_session._automation.forget_session()
         active_session.disable_voice()
+        active_session.shutdown_tts()
         return True, "Goodbye."
     if cmd == "/help":
         return False, HELP_TEXT
@@ -413,9 +681,13 @@ def _handle_slash_command(
         return False, assistant.memory.format_history()
     if cmd in {"/forget", "/new"}:
         assistant.forget_conversation()
+        if active_session._automation is not None:
+            active_session._automation.forget_session()
+        if active_session._tts is not None:
+            active_session._tts.forget_all()
         return (
             False,
-            "Session memory cleared and pending requests invalidated. "
+            "Session memory cleared, live control disarmed, and pending actions cancelled. "
             "(Note: terminal scrollback and OS memory pages are not securely wiped.)",
         )
     if cmd == "/context":
@@ -424,11 +696,19 @@ def _handle_slash_command(
         assistant.cancel_active()
         if active_session._pipeline is not None:
             active_session._pipeline.cancel()
-        return False, "Stop signal sent; active work cancelled."
+        if active_session._automation is not None:
+            active_session._automation.disarm()
+        if active_session._tts is not None:
+            active_session._tts.stop_playback()
+        return False, "Stop signal sent; active work cancelled and live control disarmed."
     if cmd == "/reset":
         assistant.reset_conversation()
         assistant.policy.reset_emergency_stop()
-        return False, "Started a fresh session and reset emergency stop."
+        if active_session._automation is not None:
+            active_session._automation.forget_session()
+        if active_session._tts is not None:
+            active_session._tts.forget_all()
+        return False, "Started a fresh session, disarmed control, and reset emergency stop."
     if cmd == "/unload":
         try:
             assistant.ai.unload_model(config.ollama.model)
@@ -494,7 +774,35 @@ def _handle_slash_command(
         assistant.cancel_active()
         if active_session._pipeline is not None:
             active_session._pipeline.cancel()
-        return False, "Cancelled any pending voice or AI work."
+        if active_session._automation is not None:
+            active_session._automation.cancel_pending()
+        if active_session._tts is not None:
+            active_session._tts.stop_playback()
+        return False, "Cancelled any pending action, voice, playback, or AI work."
+    if cmd == "/control":
+        return False, _handle_control_command(args, active_session)
+    if cmd == "/simulate":
+        if not args:
+            return False, "Usage: /simulate <command>"
+        phrase = " ".join(args)
+        handled, disp, spk = _route_through_automation(
+            phrase, active_session, source="typed", force_simulate=True
+        )
+        if handled:
+            if active_session._tts is not None and active_session._tts.enabled:
+                active_session._tts.speak_text(spk)
+            return False, disp
+        dec = assistant.router.route(phrase)
+        return False, dec.message or f"[SIMULATION] Intent={dec.intent.value} (no action executed)."
+    if cmd == "/confirm":
+        if len(args) != 1 or not args[0].isdigit():
+            return False, "Usage: /confirm <numeric_id>"
+        res = active_session.get_automation().confirm(int(args[0]))
+        if active_session._tts is not None and active_session._tts.enabled:
+            active_session._tts.speak_text(res.speech_text)
+        return False, res.message
+    if cmd == "/tts":
+        return False, _handle_tts_command(args, active_session)
 
     return False, f"Unknown command '{cmd}'. Type /help to view available commands."
 
@@ -564,20 +872,44 @@ def _run_repl(assistant: JarvisAssistant, config: JarvisConfig) -> int:
                 return 0
             continue
 
-        streamed_any = False
+        # Check Phase 5 controlled desktop actions & read-only battery first (zero LLM).
+        handled_auto, disp_auto, spk_auto = _route_through_automation(
+            stripped, session, source="typed"
+        )
+        if handled_auto:
+            print(f"JARVIS: {disp_auto}")
+            if session._tts is not None and session._tts.enabled:
+                session._tts.speak_text(spk_auto)
+            continue
 
-        def _on_token(token: str) -> None:
+        streamed_any = False
+        tts = session._tts if (session._tts is not None and session._tts.enabled) else None
+        tts_gen = 0
+        tts_req = 0
+        if tts is not None:
+            tts_gen, tts_req = tts.begin_turn()
+
+        def _on_token(
+            token: str,
+            _tts: Any = tts,
+            _gen: int = tts_gen,
+            _req: int = tts_req,
+        ) -> None:
             nonlocal streamed_any
             if not streamed_any:
                 sys.stdout.write("JARVIS: ")
                 streamed_any = True
             sys.stdout.write(token)
             sys.stdout.flush()
+            if _tts is not None:
+                _tts.feed_token(token, generation=_gen, request_id=_req)
 
         try:
             reply = assistant.handle_input(stripped, on_token=_on_token)
         except KeyboardInterrupt:
             assistant.cancel_active()
+            if tts is not None:
+                tts.stop_playback()
             if streamed_any:
                 print()
             print("JARVIS: Operation cancelled.")
@@ -585,8 +917,18 @@ def _run_repl(assistant: JarvisAssistant, config: JarvisConfig) -> int:
 
         if streamed_any:
             print()
+            if tts is not None and reply.error is None:
+                tts.flush_turn(generation=tts_gen, request_id=tts_req)
         else:
             print(f"JARVIS: {reply.text}")
+            # Speak local utilities and simulations without replaying streamed replies.
+            if tts is not None and reply.error is None and reply.mode in {
+                "utility",
+                "simulation",
+                "clarification",
+                "chat",
+            }:
+                tts.speak_text(reply.text)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
