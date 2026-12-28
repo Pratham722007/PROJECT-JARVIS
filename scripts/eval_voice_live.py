@@ -62,6 +62,8 @@ NEGATIVE_CONTROLS: tuple[EvalItem, ...] = (
     EvalItem("N02", "[Ambient room noise]", CommandIntent.CLARIFICATION, None, negative=True),
     EvalItem("N03", "Do not switch tabs", CommandIntent.CANCEL, None, negative=True),
     EvalItem("N04", "What is the next step?", CommandIntent.QUESTION, None, negative=True),
+    EvalItem("N05", "How do I open Notepad?", CommandIntent.QUESTION, None, negative=True),
+    EvalItem("N06", "Say the words next tab", CommandIntent.QUESTION, None, negative=True),
 )
 
 _SIMULATION_INTENTS = frozenset(
@@ -291,7 +293,7 @@ def _run_live_eval(
             continue
 
         stop_event = threading.Event()
-        print("  [LISTENING] Speak now, then press Enter to stop...")
+        print("  Arming microphone...")
 
         def _wait(ev: threading.Event = stop_event) -> None:
             try:
@@ -308,6 +310,7 @@ def _run_live_eval(
             capture_sample_rate_hz=fmt.sample_rate_hz,
             channels=1,
             stop_event=stop_event,
+            on_ready_cue=lambda: print("  [LISTENING] Speak NOW, then press Enter to stop..."),
         )
         t.join(timeout=1.0)
 

@@ -2,6 +2,19 @@
 
 All notable changes to PROJECT JARVIS will be documented in this file.
 
+## [0.3.0-dev] - 2026-12-28 (Phase 3 Session Memory, Utilities & Cue Fix)
+
+### Added
+- Volatile per-session memory (`src/jarvis/memory/session.py`) shared across typed and approved voice turns, with generation/request fencing so late callbacks cannot recreate forgotten history, secret-bearing input exclusion, and bounded turn/char limits.
+- Conservative Unicode/Hindi-aware context budgeting (`src/jarvis/memory/context.py`) packing newest complete `(user, assistant)` pairs first, never dropping system prompt/current question, never returning negative output budgets, and comparing estimates against Ollama `prompt_eval_count`.
+- Safe zero-LLM local utilities (`src/jarvis/commands/utilities.py`): bounded `Decimal` recursive-descent arithmetic (no `eval`/`exec`/`ast`), spoken numbers/operators, follow-ups (`Divide that by 17`), dimensional unit conversion (`length`, `mass`, `temperature` + follow-ups), local clock/date, and live RAM query — all working offline and below the `4.00 GiB` cold-load guard.
+- CLI session commands: `/history`, `/forget`, `/new`, `/context`, `/stop`; `/clear` clarified as screen-only; `/voice` ↔ `/text` preserves conversation memory.
+- Compact Phase 3 personality system prompt (`src/jarvis/ai/prompts.py`) and explicit truncation handling (`done_reason == "length"` not committed to history).
+- Phase 2.5 cue timing fix: `AudioRecorder` records monotonic timestamps and fires `on_ready_cue()` **only after** the first valid captured audio frame arrives (shared by CLI and `scripts/eval_voice_live.py`).
+- Guided 10-case local Qwen conversation evaluation harness (`scripts/eval_conversation_live.py`) and expanded Phase 2.5 negative controls (`6` controls).
+- New offline tests: `tests/test_session_memory.py`, `tests/test_utilities.py`, `tests/test_assistant_phase3.py`.
+- Report: `docs/phase_3_report.md`.
+
 ## [0.2.5-dev] - 2026-12-27 (Phase 2.5 Mic Fix, Safety & RAM Audit)
 
 ### Fixed

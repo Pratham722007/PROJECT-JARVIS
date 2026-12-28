@@ -19,7 +19,7 @@ from jarvis.speech.audio_processor import (
 
 @dataclass(frozen=True)
 class RecordingResult:
-    """Completed (or cancelled/timed-out) audio capture result."""
+    """Completed (or cancelled/timed-out) audio capture result with monotonic timings."""
 
     pcm16_bytes: bytes
     mono_float32: Any
@@ -29,6 +29,12 @@ class RecordingResult:
     timed_out: bool = False
     cancelled: bool = False
     error: str | None = None
+    explicit_start_mono: float = 0.0
+    stream_start_mono: float = 0.0
+    first_frame_mono: float | None = None
+    cue_shown_mono: float | None = None
+    stop_mono: float = 0.0
+    last_sample_mono: float | None = None
 
 
 def _default_stream_factory(
@@ -96,9 +102,17 @@ class AudioRecorder:
         stop_event: threading.Event | None = None,
         cancel_event: threading.Event | None = None,
         max_duration_seconds: float | None = None,
+        on_ready_cue: Callable[[], None] | None = None,
     ) -> RecordingResult:
-        """Open one input stream, capture until stopped/cancelled/timeout, and close cleanly."""
+        """Open one input stream, buffer BEFORE firing `on_ready_cue`, and close cleanly."""
         import numpy as np
+
+        explicit_start_mono = self._clock()
+        stream_start_mono = 0.0
+        first_frame_mono: float | None = None
+        cue_shown_mono: float | None = None
+        last_sample_mono: float | None = None
+        cue_fired = False
 
         with self._lock:
             if self._active:
@@ -147,6 +161,7 @@ class AudioRecorder:
                 callback=_callback,
             )
             stream.start()
+            stream_start_mono = self._clock()
 
             while True:
                 if self._cancel_event.is_set() or (cancel_event and cancel_event.is_set()):
@@ -162,6 +177,16 @@ class AudioRecorder:
                     chunk = chunk_queue.get(timeout=0.05)
                 except queue.Empty:
                     continue
+
+                frame_time = self._clock()
+                if first_frame_mono is None:
+                    first_frame_mono = frame_time
+                    # Only signal "Listening" AFTER the first valid captured frame arrives.
+                    if on_ready_cue is not None and not cue_fired:
+                        cue_fired = True
+                        on_ready_cue()
+                        cue_shown_mono = self._clock()
+                last_sample_mono = frame_time
 
                 if total_samples + int(chunk.shape[0]) > max_samples:
                     remaining = max_samples - total_samples
@@ -203,6 +228,7 @@ class AudioRecorder:
             with self._lock:
                 self._active = False
 
+        stop_mono = self._clock()
         if cancelled or error is not None or not chunks:
             return RecordingResult(
                 pcm16_bytes=b"",
@@ -213,6 +239,12 @@ class AudioRecorder:
                 timed_out=timed_out,
                 cancelled=cancelled,
                 error=error,
+                explicit_start_mono=explicit_start_mono,
+                stream_start_mono=stream_start_mono,
+                first_frame_mono=first_frame_mono,
+                cue_shown_mono=cue_shown_mono,
+                stop_mono=stop_mono,
+                last_sample_mono=last_sample_mono,
             )
 
         raw = np.concatenate(chunks, axis=0)
@@ -231,4 +263,10 @@ class AudioRecorder:
             timed_out=timed_out,
             cancelled=False,
             error=None,
+            explicit_start_mono=explicit_start_mono,
+            stream_start_mono=stream_start_mono,
+            first_frame_mono=first_frame_mono,
+            cue_shown_mono=cue_shown_mono,
+            stop_mono=stop_mono,
+            last_sample_mono=last_sample_mono,
         )

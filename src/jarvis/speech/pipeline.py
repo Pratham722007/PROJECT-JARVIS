@@ -432,11 +432,13 @@ class VoicePipeline:
             return VoiceRunResult(state=VoiceState.IDLE, error=fmt.detail)
 
         api_note = f" ({dev.host_api})" if dev.host_api else ""
-        self._set_state(
-            VoiceState.LISTENING,
-            f"Listening on [{dev.index}] {dev.name}{api_note} @ {fmt.sample_rate_hz} Hz...",
-        )
-        t0 = time.perf_counter()
+        # Buffer BEFORE firing the "Listening" cue so early consonants are never clipped.
+        def _ready_cue() -> None:
+            self._set_state(
+                VoiceState.LISTENING,
+                f"Listening on [{dev.index}] {dev.name}{api_note} @ {fmt.sample_rate_hz} Hz...",
+            )
+
         recording = self.recorder.record_until_stopped(
             device_index=dev.index,
             capture_sample_rate_hz=fmt.sample_rate_hz,
@@ -444,8 +446,11 @@ class VoicePipeline:
             stop_event=stop_event,
             cancel_event=self._cancel_event,
             max_duration_seconds=self.config.speech.max_recording_seconds,
+            on_ready_cue=_ready_cue,
         )
-        cap_start_s = round(time.perf_counter() - t0, 3)
+        cap_start_s = 0.0
+        if recording.first_frame_mono is not None and recording.explicit_start_mono > 0:
+            cap_start_s = round(recording.first_frame_mono - recording.explicit_start_mono, 3)
         _ = cap_start_s
         return self.process_recording(
             recording,

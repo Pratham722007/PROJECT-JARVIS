@@ -32,8 +32,13 @@ HELP_TEXT = """Available slash commands:
   /models            List locally installed and currently loaded Ollama models
   /memory            Show current RAM usage and separated memory policy thresholds
   /config            Display active sanitized configuration
-  /clear             Clear the terminal screen
-  /reset             Clear in-memory conversation history and emergency stop
+  /history           Show retained in-memory turns (never saved to disk)
+  /forget            Drop retained session turns & invalidate pending work
+  /new               Start a fresh conversation session (alias for /forget)
+  /context           Show context window, retained/sent turns & token estimate
+  /stop              Cancel any active AI generation or pending voice work
+  /clear             Clear the terminal screen only (does NOT erase memory)
+  /reset             Start fresh (/new) and reset emergency stop
   /unload            Request Ollama to unload the configured model from RAM
   /benchmark         Run the lightweight deterministic router benchmark
   /version           Show JARVIS version
@@ -403,11 +408,27 @@ def _handle_slash_command(
         return False, json.dumps(config.to_safe_dict(), indent=2)
     if cmd == "/clear":
         os.system("cls" if os.name == "nt" else "clear")
-        return False, ""
+        return False, "Screen cleared (session memory unchanged; use /forget to clear memory)."
+    if cmd == "/history":
+        return False, assistant.memory.format_history()
+    if cmd in {"/forget", "/new"}:
+        assistant.forget_conversation()
+        return (
+            False,
+            "Session memory cleared and pending requests invalidated. "
+            "(Note: terminal scrollback and OS memory pages are not securely wiped.)",
+        )
+    if cmd == "/context":
+        return False, assistant.get_context_report().format_text()
+    if cmd == "/stop":
+        assistant.cancel_active()
+        if active_session._pipeline is not None:
+            active_session._pipeline.cancel()
+        return False, "Stop signal sent; active work cancelled."
     if cmd == "/reset":
         assistant.reset_conversation()
         assistant.policy.reset_emergency_stop()
-        return False, "Conversation history cleared and emergency stop reset."
+        return False, "Started a fresh session and reset emergency stop."
     if cmd == "/unload":
         try:
             assistant.ai.unload_model(config.ollama.model)

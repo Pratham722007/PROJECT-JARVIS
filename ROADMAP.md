@@ -8,7 +8,8 @@ All phases remain free (₹0), offline-first, and validated incrementally on exi
 | **Phase 1** | Development foundation, `.venv`, config, logging, diagnostics, local Ollama client, text CLI, deterministic simulation router, security policy, benchmarks, tests, and docs | Complete (v0.1.0) |
 | **Phase 1.5** | Memory policy investigation (`4.00 GiB` exact-byte guard, warm context check, independent speech thresholds, safe 2048 live study) | **Complete** |
 | **Phase 2** | Push-to-talk microphone capture, audio processor, `whisper.cpp` adapter, voice pipeline, CLI voice controls, offline tests *(binary & model downloaded + SHA-256 verified)* | Complete (offline + synthetic) |
-| **Phase 2.5** | Default mic `_InputOutputPair` fix, format validation, Whisper decoder options (`-mc 0`, `-l en`), negation & suggestion guards, guided 36-trial eval harness, independent RAM audit | **Code complete / Live user eval pending** |
+| **Phase 2.5** | Default mic `_InputOutputPair` fix, format validation, Whisper decoder options (`-mc 0`, `-l en`), negation & suggestion guards, guided 36-trial eval harness, independent RAM audit | Complete (code + synthetic; full 36-take live pending) |
+| **Phase 3** | Volatile session memory, generation fencing, conservative token budgeting, safe zero-LLM utilities (arithmetic, units, clock, RAM), `on_ready_cue` audio timing fix, streaming truncation handling, 10-case conversation eval | **Code & offline tests complete / live Qwen pending RAM >= 4 GiB** |
 | **Phase 3** | Full conversational integration, context trimming, streaming polish, and latency optimization | Planned |
 | **Phase 4** | Local text-to-speech (Windows David/Hazel/Zira first, then Piper evaluation) and interruptible playback | Planned |
 | **Phase 5** | Approved Windows application opening/focusing and browser tab switching (`pywinauto` / UIA) | Planned |

@@ -36,6 +36,7 @@ class CommandIntent(StrEnum):
     PREVIOUS_TAB = "previous_tab"
     PREVIOUS_APPLICATION = "previous_application"
     SYSTEM_STATUS = "system_status"
+    UTILITY = "utility"
     HELP = "help"
     STOP = "stop"
     CANCEL = "cancel"

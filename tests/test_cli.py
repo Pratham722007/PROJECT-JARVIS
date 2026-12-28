@@ -8,7 +8,6 @@ import pytest
 
 from jarvis.core.assistant import JarvisAssistant
 from jarvis.core.config import load_config
-from jarvis.core.types import ChatMessage
 from jarvis.interfaces.cli import _handle_slash_command, main
 
 
@@ -81,7 +80,7 @@ def test_slash_commands_exit_reset_and_unknown_rejection() -> None:
     assert should_exit is False
     assert "Unknown command" in msg
 
-    assistant._history.append(ChatMessage(role="user", content="hi"))
+    assistant.memory.commit_exchange(assistant.memory.generation, "hi", "hello")
     assistant.policy.trigger_emergency_stop()
     should_exit, msg = _handle_slash_command("/reset", assistant, cfg)
     assert should_exit is False

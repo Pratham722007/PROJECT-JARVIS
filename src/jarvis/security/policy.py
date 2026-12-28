@@ -41,6 +41,13 @@ DEFAULT_PERMISSION_RULES: dict[CommandIntent, PermissionRule] = {
         simulation_supported=True,
         description="Inspect local system resources and Ollama status.",
     ),
+    CommandIntent.UTILITY: PermissionRule(
+        intent=CommandIntent.UTILITY,
+        risk=RiskCategory.READ_ONLY,
+        requires_confirmation=False,
+        simulation_supported=True,
+        description="Safe local arithmetic, unit conversion, clock, date, and RAM queries.",
+    ),
     CommandIntent.STOP: PermissionRule(
         intent=CommandIntent.STOP,
         risk=RiskCategory.READ_ONLY,

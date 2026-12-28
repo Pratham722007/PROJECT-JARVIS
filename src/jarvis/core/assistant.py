@@ -1,14 +1,16 @@
-"""Main JARVIS assistant orchestrator uniting routing, security, memory, and local AI."""
+"""Main JARVIS assistant orchestrator uniting routing, utilities, session memory, and local AI."""
 
 from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from datetime import datetime
 
 from jarvis.ai.base import AIProvider
 from jarvis.ai.ollama_client import OllamaClient
-from jarvis.ai.prompts import DEFAULT_SYSTEM_PROMPT, build_chat_messages
+from jarvis.ai.prompts import DEFAULT_SYSTEM_PROMPT
 from jarvis.commands.router import CommandRouter
+from jarvis.commands.utilities import try_handle_utility
 from jarvis.commands.validator import CommandValidator
 from jarvis.core.config import JarvisConfig
 from jarvis.core.exceptions import (
@@ -21,15 +23,27 @@ from jarvis.core.exceptions import (
     OllamaUnavailableError,
 )
 from jarvis.core.logging_config import get_logger
-from jarvis.core.types import AssistantReply, ChatMessage, CommandIntent
+from jarvis.core.types import (
+    AssistantReply,
+    ChatMessage,
+    CommandIntent,
+    MemorySnapshot,
+    RoutingSource,
+)
 from jarvis.diagnostics.resources import InferenceGuard, get_memory_snapshot
+from jarvis.memory.context import (
+    ContextBudgetReport,
+    ContextOverflowError,
+    pack_context_messages,
+)
+from jarvis.memory.session import SessionMemory
 from jarvis.security.policy import SecurityPolicy
 
 logger = get_logger("core.assistant")
 
 
 class JarvisAssistant:
-    """Coordinates deterministic command simulation, security policy, and local AI chat."""
+    """Coordinates deterministic routing, local utilities, volatile memory, and local AI."""
 
     def __init__(
         self,
@@ -40,6 +54,9 @@ class JarvisAssistant:
         router: CommandRouter | None = None,
         validator: CommandValidator | None = None,
         inference_guard: InferenceGuard | None = None,
+        session_memory: SessionMemory | None = None,
+        clock: Callable[[], datetime] | None = None,
+        memory_reader: Callable[[], MemorySnapshot] | None = None,
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
     ) -> None:
         self.config = config
@@ -48,34 +65,66 @@ class JarvisAssistant:
         self.validator = validator or CommandValidator(self.policy)
         self.ai = ai_provider if ai_provider is not None else OllamaClient(config.ollama)
         self.guard = inference_guard or InferenceGuard(config.performance)
+        max_exchanges = max(0, min(config.performance.max_history_messages // 2 or 8, 8))
+        self.memory = session_memory or SessionMemory(max_exchanges=max_exchanges)
+        self._clock = clock
+        self._memory_reader = memory_reader or (lambda: get_memory_snapshot(config.performance))
         self.system_prompt = system_prompt
-        self._history: list[ChatMessage] = []
         self._cancel_event = threading.Event()
+        self._last_budget_report: ContextBudgetReport | None = None
 
     @property
     def history(self) -> tuple[ChatMessage, ...]:
-        """Read-only snapshot of bounded in-memory conversation history."""
-        return tuple(self._history)
+        """Flat read-only view of retained completed (user, assistant) messages."""
+        flat: list[ChatMessage] = []
+        for ex in self.memory.exchanges:
+            flat.append(ChatMessage(role="user", content=ex.user))
+            flat.append(ChatMessage(role="assistant", content=ex.assistant))
+        return tuple(flat)
 
     def reset_conversation(self) -> None:
-        """Clear all temporary in-memory conversation turns."""
-        self._history.clear()
-        logger.info("In-memory conversation history reset.")
+        """Drop all volatile session memory, utility state, and invalidate pending requests."""
+        self._cancel_event.set()
+        self.ai.cancel_generation()
+        self.memory.forget()
+        self._last_budget_report = None
+        logger.info("Volatile session memory reset.")
+
+    def forget_conversation(self) -> None:
+        """Alias for /forget — clears retained turns and invalidates pending requests."""
+        self.reset_conversation()
+
+    def get_context_report(self) -> ContextBudgetReport:
+        """Return the latest context-budget breakdown (or current empty-turn estimate)."""
+        if self._last_budget_report is not None:
+            return ContextBudgetReport(
+                context_window=self._last_budget_report.context_window,
+                reserved_output=self._last_budget_report.reserved_output,
+                safety_margin=self._last_budget_report.safety_margin,
+                system_tokens=self._last_budget_report.system_tokens,
+                current_user_tokens=self._last_budget_report.current_user_tokens,
+                retained_exchanges=len(self.memory.exchanges),
+                sent_exchanges=self._last_budget_report.sent_exchanges,
+                dropped_exchanges=self._last_budget_report.dropped_exchanges,
+                estimated_prompt_tokens=self._last_budget_report.estimated_prompt_tokens,
+                last_measured_prompt_tokens=self.memory.last_measured_prompt_tokens,
+                usage_label=self._last_budget_report.usage_label,
+            )
+        _, report = pack_context_messages(
+            self.system_prompt,
+            "Sample question",
+            self.memory.exchanges,
+            context_window=self.config.ollama.context_length,
+            reserved_output=self.config.ollama.max_tokens,
+            last_measured_prompt_tokens=self.memory.last_measured_prompt_tokens,
+        )
+        return report
 
     def cancel_active(self) -> None:
         """Request immediate cancellation of any active streaming AI generation."""
+        self.memory.invalidate_pending()
         self._cancel_event.set()
         self.ai.cancel_generation()
-
-    def _append_history(self, user_text: str, assistant_text: str) -> None:
-        limit = self.config.performance.max_history_messages
-        if limit <= 0:
-            self._history.clear()
-            return
-        self._history.append(ChatMessage(role="user", content=user_text))
-        self._history.append(ChatMessage(role="assistant", content=assistant_text))
-        if len(self._history) > limit:
-            self._history = self._history[-limit:]
 
     def _loaded_model_state(self) -> tuple[bool, bool]:
         """Return (model_loaded, context_compatible). Uncertain state is treated as cold."""
@@ -85,8 +134,6 @@ class JarvisAssistant:
             match = next((r for r in running if r.name.lower() == target), None)
             if match is None:
                 return False, False
-            # If Ollama reports context_length, verify compatibility so we don't misclassify
-            # a context-mismatch reload as a warm request.
             if match.context_length is None:
                 return True, True
             return True, match.context_length == self.config.ollama.context_length
@@ -99,7 +146,7 @@ class JarvisAssistant:
 
     def status_summary(self) -> str:
         """Return a concise live summary of local AI availability and RAM."""
-        snapshot = get_memory_snapshot(self.config.performance)
+        snapshot = self._memory_reader()
         lines: list[str] = []
         try:
             if self.ai.is_available():
@@ -126,6 +173,7 @@ class JarvisAssistant:
         else:
             lines.append("Available RAM: unavailable (psutil missing)")
 
+        lines.append(f"Session turns: {len(self.memory.exchanges)} retained (memory only).")
         lines.append("Automation: Simulation only (real desktop control disabled).")
         return "\n".join(lines)
 
@@ -136,7 +184,8 @@ class JarvisAssistant:
         on_token: Callable[[str], None] | None = None,
         allow_ai: bool = True,
     ) -> AssistantReply:
-        """Route user input deterministically first; call local AI only for questions."""
+        """Single coordinator: safety/router -> local utilities -> bounded local AI."""
+        gen, req_id = self.memory.begin_request()
         decision = self.router.route(text)
         decision_dict = decision.to_dict()
 
@@ -176,7 +225,6 @@ class JarvisAssistant:
             )
 
         if decision.intent != CommandIntent.QUESTION:
-            # Re-verify through policy (defense in depth — execution_allowed is always False).
             self.policy.evaluate(decision.intent, target=decision.target)
             return AssistantReply(
                 text=decision.message,
@@ -186,6 +234,45 @@ class JarvisAssistant:
                 decision=decision_dict,
             )
 
+        # Phase 3.4–3.5: Zero-LLM local utilities run BEFORE touching Ollama or 4 GiB guard!
+        util = try_handle_utility(
+            text,
+            self.memory.utility_state,
+            clock=self._clock,
+            memory_reader=self._memory_reader,
+        )
+        if util.handled:
+            if util.invalidate_utility:
+                self.memory.invalidate_utility_state()
+            elif util.unit_category is not None and util.unit_quantity is not None:
+                assert util.unit_symbol is not None
+                self.memory.set_utility_unit(
+                    gen,
+                    quantity=util.unit_quantity,
+                    category=util.unit_category,
+                    unit=util.unit_symbol,
+                )
+            elif util.new_number is not None:
+                self.memory.set_utility_number(gen, util.new_number)
+            return AssistantReply(
+                text=util.text,
+                source=RoutingSource.DETERMINISTIC.value,
+                mode="utility",
+                execution_allowed=False,
+                decision={
+                    "intent": CommandIntent.UTILITY.value,
+                    "target": util.kind,
+                    "source": RoutingSource.DETERMINISTIC.value,
+                    "requires_confirmation": False,
+                    "execution_allowed": False,
+                    "mode": "utility",
+                },
+                error="utility_error" if util.error else None,
+            )
+
+        # Unrelated conversational question clears stale numeric/unit follow-up state.
+        self.memory.invalidate_utility_state()
+
         if not allow_ai:
             return AssistantReply(
                 text="AI inference is disabled for this call (simulation-only mode).",
@@ -194,12 +281,20 @@ class JarvisAssistant:
                 decision=decision_dict,
             )
 
-        return self._ask_ai(text.strip(), on_token=on_token, decision_dict=decision_dict)
+        return self._ask_ai(
+            text.strip(),
+            generation=gen,
+            request_id=req_id,
+            on_token=on_token,
+            decision_dict=decision_dict,
+        )
 
     def _ask_ai(
         self,
         question: str,
         *,
+        generation: int,
+        request_id: int,
         on_token: Callable[[str], None] | None,
         decision_dict: dict[str, object],
     ) -> AssistantReply:
@@ -208,12 +303,32 @@ class JarvisAssistant:
         else:
             logger.info("Sending question to local model '%s'.", self.config.ollama.model)
 
+        # Pack and validate context budget before contacting Ollama.
+        try:
+            messages, budget_report = pack_context_messages(
+                self.system_prompt,
+                question,
+                self.memory.exchanges,
+                context_window=self.config.ollama.context_length,
+                reserved_output=self.config.ollama.max_tokens,
+                last_measured_prompt_tokens=self.memory.last_measured_prompt_tokens,
+            )
+            self._last_budget_report = budget_report
+        except ContextOverflowError as exc:
+            return AssistantReply(
+                text=str(exc),
+                source="policy",
+                mode="error",
+                decision=decision_dict,
+                error="context_overflow",
+            )
+
         try:
             if not self.ai.is_available():
                 return AssistantReply(
                     text=(
                         "Local Ollama server is not reachable. Start it locally and try again. "
-                        "Simulated commands and /doctor still work offline."
+                        "Arithmetic, conversions, clock, simulated commands and /doctor still work."
                     ),
                     source="ai_model",
                     mode="error",
@@ -246,12 +361,16 @@ class JarvisAssistant:
             warning_msg = self.guard.acquire(
                 model_already_loaded=already_loaded,
                 context_compatible=context_compatible,
+                snapshot=self._memory_reader(),
             )
         except (InsufficientMemoryError, ConcurrencyLimitError) as exc:
-            # Log at INFO so stderr console handler doesn't duplicate the reply printed by CLI.
             logger.info("Blocked local AI call: %s", exc)
             return AssistantReply(
-                text=str(exc),
+                text=(
+                    f"{exc}\n"
+                    "Your request was not added to history. Arithmetic, conversions, "
+                    "time/date, and simulated commands still work."
+                ),
                 source="policy",
                 mode="error",
                 decision=decision_dict,
@@ -261,28 +380,72 @@ class JarvisAssistant:
         if warning_msg:
             logger.info(warning_msg)
 
+        if not self.memory.is_request_current(generation, request_id):
+            self.guard.release()
+            return AssistantReply(
+                text="Generation cancelled.",
+                source="ai_model",
+                mode="cancelled",
+                decision=decision_dict,
+                error="cancelled",
+            )
+
         self._cancel_event.clear()
-        messages = build_chat_messages(
-            question,
-            self._history,
-            system_prompt=self.system_prompt,
-            max_history_messages=self.config.performance.max_history_messages,
-        )
+
+        def _guarded_on_token(token: str) -> None:
+            if on_token is not None and self.memory.is_request_current(generation, request_id):
+                on_token(token)
 
         try:
             if self.config.ollama.stream:
                 response = self.ai.stream_chat(
                     messages,
-                    on_token=on_token,
+                    on_token=_guarded_on_token,
                     cancel_event=self._cancel_event,
                 )
             else:
                 response = self.ai.chat(messages)
-                if on_token is not None and response.content:
-                    on_token(response.content)
+                if response.content:
+                    _guarded_on_token(response.content)
+
+            if not self.memory.is_request_current(generation, request_id):
+                return AssistantReply(
+                    text="Generation cancelled.",
+                    source="ai_model",
+                    mode="cancelled",
+                    decision=decision_dict,
+                    error="cancelled",
+                )
 
             answer = response.content.strip()
-            self._append_history(question, answer)
+            if not answer:
+                return AssistantReply(
+                    text="Local AI returned an empty response. Please try rephrasing.",
+                    source="ai_model",
+                    mode="error",
+                    decision=decision_dict,
+                    error="empty_response",
+                )
+
+            if response.done_reason == "length":
+                # Do not commit truncated answers as complete history turns.
+                return AssistantReply(
+                    text=f"{answer}\n[Note: response reached the token limit and was truncated.]",
+                    source="ai_model",
+                    mode="truncated",
+                    decision=decision_dict,
+                    timing=response.timing,
+                    first_token_s=response.first_token_s,
+                    wall_time_s=response.wall_time_s,
+                    error="truncated",
+                )
+
+            self.memory.commit_exchange(
+                generation,
+                question,
+                answer,
+                measured_prompt_tokens=response.timing.prompt_eval_count or None,
+            )
             return AssistantReply(
                 text=answer,
                 source="ai_model",
