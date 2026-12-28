@@ -18,6 +18,9 @@ from jarvis.speech.tts.segmenter import PhraseSegmenter, prepare_text_for_speech
 logger = get_logger("speech.tts.controller")
 
 
+MIN_QUEUED_PHRASES = 64
+
+
 class TTSController:
     """Coordinates lazy synthesis, bounded playback queue, and prompt interruption.
 
@@ -56,7 +59,8 @@ class TTSController:
         self._request_id = 0
         self._segmenter = PhraseSegmenter()
         self._queue: queue.Queue[tuple[int, int, str] | None] = queue.Queue(
-            maxsize=max(1, tts_config.max_queued_segments)
+            # Text only: one phrase is synthesized at a time, so a long queue costs no RAM.
+            maxsize=max(MIN_QUEUED_PHRASES, tts_config.max_queued_segments)
         )
         self._worker: threading.Thread | None = None
         self._last_error = ""
@@ -148,15 +152,10 @@ class TTSController:
         try:
             self._queue.put_nowait((gen, req_id, phrase))
         except queue.Full:
-            # Drop oldest queued phrase rather than blocking terminal streaming.
-            try:
-                self._queue.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self._queue.put_nowait((gen, req_id, phrase))
-            except queue.Full:
-                pass
+            # Never block the terminal. Keep what is queued so speech stays in order.
+            with self._lock:
+                self._last_error = "Reply was too long to speak completely."
+            logger.info("TTS queue full; the end of this reply will not be spoken.")
 
     def _worker_loop(self) -> None:
         while True:

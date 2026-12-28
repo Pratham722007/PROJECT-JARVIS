@@ -130,6 +130,9 @@ def pcm16_bytes_to_float32(pcm_bytes: bytes) -> Any:
     return np.clip(arr, -1.0, 1.0)
 
 
+_SPEECH_WINDOWS = 8  # 8 x 20 ms: longer than a key click, shorter than a spoken word.
+
+
 def assess_audio_quality(
     mono_float32: Any,
     sample_rate_hz: int,
@@ -171,10 +174,15 @@ def assess_audio_quality(
     silence_amp = 10.0 ** (silence_rms_dbfs / 20.0)
     leading_ms = 0.0
     trailing_ms = 0.0
+    # Pauses around a short command must not make it count as silence, so the level is taken
+    # from its loudest 160 ms. A single key click is too short to reach that.
+    level_db = rms_db
     if count >= win:
         n_wins = count // win
         framed = arr[: n_wins * win].reshape(n_wins, win)
         win_rms = np.sqrt(np.mean(framed * framed, axis=1))
+        if n_wins >= _SPEECH_WINDOWS:
+            level_db = max(rms_db, _linear_to_dbfs(float(np.sort(win_rms)[-_SPEECH_WINDOWS])))
         active = np.nonzero(win_rms >= silence_amp)[0]
         if active.size == 0:
             leading_ms = duration_ms
@@ -199,7 +207,7 @@ def assess_audio_quality(
             ),
         )
 
-    if rms_db < silence_rms_dbfs:
+    if level_db < silence_rms_dbfs:
         return AudioQualityReport(
             valid=False,
             duration_ms=round(duration_ms, 1),
@@ -210,7 +218,7 @@ def assess_audio_quality(
             clipped_ratio=round(clipped_ratio, 4),
             issue="silence",
             reason=(
-                f"Audio appears silent or too quiet ({rms_db:.1f} dBFS). "
+                f"Audio appears silent or too quiet ({level_db:.1f} dBFS). "
                 "Check your microphone level and try again."
             ),
         )
@@ -244,9 +252,9 @@ def assess_audio_quality(
             reason=f"Buffer overflow occurred ({overflow_count} chunk(s)); audio may be clipped.",
         )
 
-    issue = "low_level" if rms_db < low_level_rms_dbfs else ""
+    issue = "low_level" if level_db < low_level_rms_dbfs else ""
     reason = (
-        f"Low input level ({rms_db:.1f} dBFS); move closer to the mic for better accuracy."
+        f"Low input level ({level_db:.1f} dBFS); move closer to the mic for better accuracy."
         if issue == "low_level"
         else ""
     )

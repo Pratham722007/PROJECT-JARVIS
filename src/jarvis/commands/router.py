@@ -15,8 +15,18 @@ from jarvis.core.types import CommandIntent, RoutingSource
 from jarvis.security.policy import APPLICATION_ALIASES, SecurityPolicy
 
 _MULTISPACE_RE = re.compile(r"\s+")
-_TRAILING_POLITE_RE = re.compile(r"(?:\s+(?:please|now|for me|thanks|thank you))+$")
-_LEADING_POLITE_RE = re.compile(r"^(?:please|kindly|jarvis[, ]+)\s+")
+_TRAILING_POLITE_RE = re.compile(
+    r"(?:[,\s]+(?:please|now|for me|thanks|thank you))+[.!,]*$", re.IGNORECASE
+)
+_LEADING_POLITE_RE = re.compile(r"^(?:please|kindly)[,\s]+", re.IGNORECASE)
+# "Hey Jarvis, ..." is only an address, never a wake word or an approval.
+_ADDRESS_RE = re.compile(
+    r"^(?:(?:hey|hi|hello|ok|okay)[,\s]+)?jarvis[,:.!\s]+(?=\S)", re.IGNORECASE
+)
+_REQUEST_RE = re.compile(r"^(?:can|could|would|will) you\s+(?=\S)", re.IGNORECASE)
+_WISH_RE = re.compile(
+    r"^(?:i want|i need|i would like|i['’]d like)(?: you)? to\s+(?=\S)", re.IGNORECASE
+)
 
 # Informational questions must stay questions even when they contain command verbs.
 _QUESTION_PREFIX_RE = re.compile(
@@ -60,7 +70,12 @@ _REFUSAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "Sending messages or emails is disabled in Phase 1.",
     ),
     (
-        re.compile(r"\b(?:buy|purchase|order|checkout|pay for)\b"),
+        # "order" counts only as a request to buy, not as in "in that order".
+        re.compile(
+            r"\b(?:buy|purchase|checkout|pay for)\b|^order\b|\b(?:place|make|submit) (?:an|my|the) "
+            r"order\b|\b(?:please|and|then|to|you|now) order\b|(?<!in )\border (?:me|us|a|an|some|"
+            r"it|this|that|these|those|another|\d+|food|groceries)\b"
+        ),
         "Purchasing or payment actions are strictly refused.",
     ),
     (
@@ -106,7 +121,8 @@ _AMBIGUOUS_FOCUS_RE = re.compile(
     r"(?:\s+to the front)?$"
 )
 _AMBIGUOUS_GENERIC_RE = re.compile(
-    r"^(?:do that|do it|close that thing|close it|close that|go there|run it|switch it|open there)$"
+    r"^(?:do that|do it|close that thing|close it|close that|go there|run it|switch it|"
+    r"switch back|open there)$"
 )
 
 # Exact deterministic control commands.
@@ -143,19 +159,34 @@ _SELECT_TAB_RE = re.compile(
     r"^(?:switch to|go to|open|select)\s+tab\s+"
     r"(?P<num>\d+|one|two|three|four|five|six|seven|eight|nine|ten)$"
 )
+_ORDINAL_TABS = {
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+    "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+}
+_ORDINAL_TAB_RE = re.compile(
+    r"^(?:(?:switch to|go to|open|select)\s+)?(?:the\s+)?"
+    rf"(?P<ord>{'|'.join(_ORDINAL_TABS)})\s+(?:browser\s+)?tab$"
+)
 _SPOKEN_TAB_NUMS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
     "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
 }
 _BATTERY_RE = re.compile(
-    r"^(?:what(?:'s| is) (?:my |the )?battery(?: percentage| level)?"
-    r"|battery(?: percentage| level)?)$"
+    r"^(?:what(?:'s| is) (?:my |the )?(?:current |laptop )*battery(?: percentage| level| status)?"
+    r"(?: of (?:my |the |this )?laptop)?"
+    r"|(?:check |show )?(?:my |the )?(?:current |laptop )*battery(?: percentage| level| status)?"
+    r"(?: of (?:my |the |this )?laptop)?"
+    r"|how much battery (?:do i have(?: left)?|is left))$"
 )
+_VOL = r"(?:the\s+)?(?:windows\s+|system\s+)?volume"
+_A_BIT = r"(?:\s+(?:a\s+)?(?:bit|little))?"
 _VOL_UP_RE = re.compile(
-    r"^(?:increase|raise|turn up)\s+(?:the\s+)?(?:windows\s+|system\s+)?volume$"
+    rf"^(?:(?:increase|raise|turn up)\s+{_VOL}|turn\s+{_VOL}\s+up|(?:windows\s+)?volume up|"
+    rf"(?:make it\s+)?louder){_A_BIT}$"
 )
 _VOL_DOWN_RE = re.compile(
-    r"^(?:decrease|lower|turn down)\s+(?:the\s+)?(?:windows\s+|system\s+)?volume$"
+    rf"^(?:(?:decrease|lower|reduce|turn down)\s+{_VOL}|turn\s+{_VOL}\s+down|"
+    rf"(?:windows\s+)?volume down|(?:make it\s+)?(?:quieter|softer)){_A_BIT}$"
 )
 _MUTE_RE = re.compile(r"^mute\s+(?:the\s+)?(?:sound|audio|volume|windows|system)$|^mute$")
 _UNMUTE_RE = re.compile(r"^unmute\s+(?:the\s+)?(?:sound|audio|volume|windows|system)$|^unmute$")
@@ -188,6 +219,47 @@ _SUGGESTION_CANDIDATES: dict[str, str] = {
 }
 
 
+# Words Whisper has produced (or plausibly could) for approved app names. Suggestions only.
+_HEARD_AS_APP: dict[str, str] = {
+    "crow": "chrome", "crome": "chrome", "krome": "chrome", "chrom": "chrome",
+    "grome": "chrome", "cromb": "chrome", "note pat": "notepad", "not pad": "notepad",
+    "spotifi": "spotify", "calculate": "calculator",
+}
+
+
+def suggest_app_name(raw_target: str) -> str | None:
+    """Suggest a close approved app name. The caller must ask; it is never opened directly."""
+    low = raw_target.strip().lower()
+    if low in _HEARD_AS_APP:
+        return _HEARD_AS_APP[low]
+    close = difflib.get_close_matches(low, tuple(APPLICATION_ALIASES), n=1, cutoff=0.8)
+    return APPLICATION_ALIASES[close[0]] if close else None
+
+
+def strip_request_wrapper(text: str) -> str:
+    """Drop greeting, politeness and final punctuation, keeping the request's own case."""
+    out = _MULTISPACE_RE.sub(" ", text.strip()).rstrip(".!?, ")
+    out = _LEADING_POLITE_RE.sub("", _ADDRESS_RE.sub("", out))
+    out = _WISH_RE.sub("", _REQUEST_RE.sub("", out))
+    out = _LEADING_POLITE_RE.sub("", out)
+    return _TRAILING_POLITE_RE.sub("", out).rstrip(".!?, ")
+
+
+def is_non_command_phrase(text: str) -> bool:
+    """True for questions, negations and quoted phrases, which must never start an action."""
+    out = _MULTISPACE_RE.sub(" ", text.strip()).lower()
+    out = _LEADING_POLITE_RE.sub("", _ADDRESS_RE.sub("", out))
+    is_request = _REQUEST_RE.match(out) is not None
+    if out.endswith("?") and not is_request:
+        return True
+    inner = strip_request_wrapper(text).lower()
+    return any(
+        rx.match(candidate)
+        for rx in (_NEGATION_PREFIX_RE, _QUOTED_PHRASE_RE, _QUESTION_PREFIX_RE)
+        for candidate in (inner, out)
+    )
+
+
 def suggest_command_candidate(raw_text: str) -> str | None:
     """Return a careful confirmation-only suggestion for close typos (e.g. 'next tap please').
 
@@ -215,6 +287,7 @@ def _normalize_text(text: str) -> str:
     lowered = text.strip().lower()
     lowered = re.sub(r"[.!,]+$", "", lowered)
     lowered = _MULTISPACE_RE.sub(" ", lowered).strip()
+    lowered = _ADDRESS_RE.sub("", lowered)
     lowered = _LEADING_POLITE_RE.sub("", lowered).strip()
     lowered = _TRAILING_POLITE_RE.sub("", lowered).strip()
     return lowered
@@ -256,8 +329,33 @@ class CommandRouter:
             return canonical
         return None
 
+    def _unknown_app_hint(self, raw_target: str, verb: str) -> str:
+        guess = suggest_app_name(raw_target)
+        if guess:
+            return f' Did you mean "{verb} {self.policy.display_name_for(guess)}"? Say it again.'
+        if " and " in raw_target:
+            return " Several actions in one sentence only work for the workflows listed in /help."
+        return ""
+
     def route(self, text: str) -> RoutingDecision:
         """Classify user input without invoking the LLM or executing any action."""
+        if isinstance(text, str):
+            addressed = _ADDRESS_RE.sub("", text.strip())
+            addressed = _LEADING_POLITE_RE.sub("", addressed)
+            for rx in (_REQUEST_RE, _WISH_RE):
+                m = rx.match(addressed)
+                if m is None:
+                    continue
+                inner = self._route_core(addressed[m.end():].rstrip("? "))
+                known = inner.intent not in {
+                    CommandIntent.QUESTION, CommandIntent.REFUSED, CommandIntent.CLARIFICATION,
+                }
+                unknown_app = inner.intent == CommandIntent.REFUSED and inner.target is not None
+                if known or (rx is _REQUEST_RE and unknown_app):
+                    return inner
+        return self._route_core(text)
+
+    def _route_core(self, text: str) -> RoutingDecision:
         start = time.perf_counter()
         if not isinstance(text, str) or not text.strip():
             return self._finish(
@@ -280,7 +378,7 @@ class CommandRouter:
             )
 
         # 0a. Reject chained multi-action requests (e.g., "Open Chrome and delete my downloads").
-        if _CHAINED_AND_RE.search(normalized):
+        if _CHAINED_AND_RE.search(normalized) and not _QUESTION_PREFIX_RE.match(normalized):
             return self._finish(
                 start,
                 CommandIntent.REFUSED,
@@ -327,6 +425,16 @@ class CommandRouter:
             ):
                 return self._finish(start, CommandIntent.QUESTION, mode="chat")
             if is_explicit_question:
+                if not _QUESTION_PREFIX_RE.match(normalized):
+                    # A bare command with a question mark (common in speech) must never run.
+                    if self._route_core(normalized).mode == "simulation":
+                        return self._finish(
+                            start,
+                            CommandIntent.CLARIFICATION,
+                            mode="clarification",
+                            message=f'Did you mean the command "{normalized}, please"? '
+                            "Please repeat it as a command.",
+                        )
                 return self._finish(start, CommandIntent.QUESTION, mode="chat")
 
         # 1b. Negated commands (e.g. "Do not switch tabs") never trigger actions.
@@ -480,9 +588,13 @@ class CommandRouter:
                 ),
             )
         sel_tab_match = _SELECT_TAB_RE.match(normalized)
-        if sel_tab_match:
-            raw_num = sel_tab_match.group("num")
-            tab_num = int(raw_num) if raw_num.isdigit() else _SPOKEN_TAB_NUMS[raw_num]
+        ordinal_match = _ORDINAL_TAB_RE.match(normalized)
+        if sel_tab_match or ordinal_match:
+            if ordinal_match:
+                tab_num = _ORDINAL_TABS[ordinal_match.group("ord")]
+            else:
+                raw_num = sel_tab_match.group("num")
+                tab_num = int(raw_num) if raw_num.isdigit() else _SPOKEN_TAB_NUMS[raw_num]
             return self._finish(
                 start,
                 CommandIntent.SELECT_TAB,
@@ -602,6 +714,7 @@ class CommandRouter:
                 message=(
                     f"Cannot simulate opening '{raw_target}': it is not on the approved allowlist "
                     "(Notepad, Calculator, Google Chrome, Microsoft Edge, Spotify)."
+                    + self._unknown_app_hint(raw_target, "Open")
                 ),
             )
 
@@ -628,6 +741,7 @@ class CommandRouter:
                 message=(
                     f"Cannot simulate focusing '{raw_target}': it is not on the approved allowlist "
                     "(Notepad, Calculator, Google Chrome, Microsoft Edge, Spotify)."
+                    + self._unknown_app_hint(raw_target, "Switch to")
                 ),
             )
 

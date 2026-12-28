@@ -29,6 +29,15 @@ Transitive packages installed automatically: `colorama` (BSD-3-Clause), `iniconf
 | `pywin32` | `312` | Transitive (`pywinauto`) | Win32 API bindings | PSF |
 | `six` | `1.17.0` | Transitive (`pywinauto`) | Compatibility utilities | MIT |
 
+## Phase 6 optional dependencies (installed in `.venv/`)
+Install groups are listed in `pyproject.toml`: `voice`, `tts`, `automation`, `skills`, `browser`.
+
+| Package | Installed Version | Scope | Purpose | License |
+| :--- | :--- | :--- | :--- | :--- |
+| `pypdf` | `7.4.2` | Optional (`skills`) | Bounded local PDF text extraction (no OCR) | BSD-3-Clause (upstream) |
+| `playwright` | `1.66.1` | Optional (`browser`) | Isolated ephemeral browser automation API (no duplicate Chromium binary downloaded) | Apache-2.0 (upstream) |
+| `greenlet` | `3.5.6` | Transitive (`playwright`) | Lightweight coroutines for Playwright | MIT (upstream) |
+
 ## Explicitly excluded from Phase 1
 - PyTorch, TensorFlow, Transformers, CUDA / NVIDIA libraries
 - LangChain, multi-agent frameworks, vector databases, Docker, Kubernetes

@@ -13,6 +13,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from jarvis.automation.audio import AudioEndpointAdapterProtocol, RealAudioEndpointAdapter
@@ -56,6 +57,12 @@ class AutomationController:
         self._pinned_browser: WindowIdentity | None = None
         self._pinned_apps: dict[str, WindowIdentity] = {}
         self._previous_app: WindowIdentity | None = None
+        # Phase 6 file/URL/launch work bound to the single pending request ID.
+        self._pending_task: Callable[[], ExecutionResult] | None = None
+
+    @property
+    def windows(self) -> WindowsAdapterProtocol:
+        return self._windows
 
     @property
     def armed(self) -> bool:
@@ -215,7 +222,7 @@ class AutomationController:
         display = (
             APPROVED_APP_SPECS[target_app].display_name
             if target_app in APPROVED_APP_SPECS
-            else (target_app or "target")
+            else (target_app or "the browser")
         )
         if action == "open_application":
             return f"Simulation only. I would open {display}."
@@ -451,6 +458,41 @@ class AutomationController:
             side_effects=effects,
         )
 
+    def propose_task(
+        self,
+        action: str,
+        *,
+        preview: str,
+        execute: Callable[[], ExecutionResult],
+        side_effects: tuple[str, ...] = (),
+        source: str = "typed",
+        force_simulate: bool = False,
+    ) -> ExecutionResult:
+        """Put one trusted in-process Phase 6 task behind the same `/confirm <id>` gate.
+
+        `execute` is built only by JARVIS code from validated arguments (never from model or
+        document text) and must revalidate its own target right before acting.
+        """
+        if force_simulate or not self.armed:
+            sim = f"Simulation only. I would: {preview}"
+            return ExecutionResult(
+                status=ActionStatus.SIMULATED,
+                action=action,
+                message=f"[SIMULATION] {sim}\nNothing was changed.",
+                spoken_message=sim,
+            )
+        return self._store_plan(
+            action=action,
+            target_app=None,
+            target=None,
+            endpoint_id=None,
+            args={},
+            source=source,
+            preview_text=preview,
+            side_effects=side_effects,
+            task=execute,
+        )
+
     def _store_plan(
         self,
         *,
@@ -462,6 +504,7 @@ class AutomationController:
         source: str,
         preview_text: str,
         side_effects: tuple[str, ...],
+        task: Callable[[], ExecutionResult] | None = None,
     ) -> ExecutionResult:
         now = self._clock()
         with self._lock:
@@ -485,6 +528,7 @@ class AutomationController:
                 side_effects=side_effects,
             )
             self._pending = plan
+            self._pending_task = task
 
         effects_line = " ".join(side_effects)
         msg = (
@@ -538,6 +582,7 @@ class AutomationController:
                     )
                 # Consume immediately so a second/concurrent confirm can NEVER double-dispatch.
                 self._pending = None
+                task, self._pending_task = self._pending_task, None
                 if plan.session_generation != current_gen:
                     return ExecutionResult(
                         status=ActionStatus.CANCELLED,
@@ -553,7 +598,17 @@ class AutomationController:
                         request_id=plan.request_id,
                     )
 
-            return self._dispatch_plan(plan)
+            if task is not None:
+                try:
+                    res = task()
+                except Exception as exc:  # A failed task must never crash the session.
+                    res = ExecutionResult(
+                        status=ActionStatus.FAILED,
+                        action=plan.action,
+                        message=f"Could not complete this step: {type(exc).__name__}: {exc}",
+                    )
+                return replace(res, request_id=plan.request_id)
+            return replace(self._dispatch_plan(plan), request_id=plan.request_id)
         finally:
             self._exec_lock.release()
 
@@ -718,6 +773,19 @@ class AutomationController:
         focus_res = self._windows.focus_window(identity)
         if focus_res.status == ActionStatus.FAILED:
             return focus_res
+        if focus_res.status == ActionStatus.UNVERIFIED:
+            display = APPROVED_APP_SPECS[plan.target_app].display_name
+            return ExecutionResult(
+                status=ActionStatus.FAILED,
+                action=plan.action,
+                message=(
+                    f"Windows did not let JARVIS bring {display} to the front, "
+                    "so no tab was changed."
+                ),
+                request_id=plan.request_id,
+                target_app=plan.target_app,
+                error_code="wrong_foreground",
+            )
 
         if plan.action == "next_tab":
             return self._browser.next_tab(identity)

@@ -124,7 +124,9 @@ _DATE_RE = re.compile(
     r"^(?:what(?:'s| is) (?:today'?s date|the date(?: today)?)|current date|today'?s date)$"
 )
 _RAM_RE = re.compile(
-    r"^(?:how much (?:ram|memory) is (?:available|free)|(?:available|free) (?:ram|memory)|"
+    r"^(?:how much (?:free |available )?(?:ram|memory) (?:is (?:available|free|left)|do i have"
+    r"(?: left| free| available)?)|(?:ram|memory) (?:status|usage)|"
+    r"(?:available|free) (?:ram|memory)|"
     r"show (?:available|free) (?:ram|memory))$"
 )
 _CONVERT_RE = re.compile(
@@ -588,6 +590,11 @@ def try_handle_utility(
     # 6. Direct arithmetic ("What is 17 multiplied by 23?", "12 plus 3 times 4")
     has_math_prefix = bool(_MATH_PREFIX_RE.match(lowered))
     expr_candidate = _MATH_PREFIX_RE.sub("", lowered).strip()
+    percent = re.fullmatch(
+        r"(\d+(?:\.\d+)?)\s*(?:%|percent) of (\d+(?:\.\d+)?)", expr_candidate
+    )
+    if percent:
+        expr_candidate = f"{percent.group(1)} * {percent.group(2)} / 100"
     expr_norm = _normalize_math_expr(expr_candidate)
     # Require at least one operator and at least one digit so plain words don't trigger math.
     if (

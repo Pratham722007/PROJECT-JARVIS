@@ -7,7 +7,7 @@ Text mode remains the default. Optional audio packages (`sounddevice`, `numpy`) 
 /voice (opt-in; does not record)
   │
   ▼
-/listen (or focused F8 hold-and-release when supported)
+/listen (press Enter to stop, Esc to cancel)
   │  IDLE → LISTENING (bounded mono capture, max 15s, min 250ms)
   ▼
 audio_processor.py (stereo→mono downmix, anti-aliased 16 kHz resample, quality checks)
@@ -41,8 +41,7 @@ Get-FileHash .\models\whisper\ggml-base.bin -Algorithm SHA256
 
 ## 3. Controls & Terminal Key-Up Honesty
 - **Default mode:** Keyboard text mode (`/voice` enables voice controls without opening the mic).
-- **Focused Windows console:** `detect_console_ptt_support()` reports focused F8 hold-and-release polling (`GetAsyncKeyState` only when the console window is foreground — zero global hooks, zero admin rights, zero keystroke logging).
-- **Non-interactive / intercepted terminals:** Falls back honestly to **`/listen` (press Enter to stop; `Ctrl+C` cancels)**.
+- **Recording:** `/listen` records until you press Enter; Esc cancels. No global key hooks. An F8 hold-to-talk key is not connected.
 - **Safety limits:** `min_recording_ms = 250`, `max_recording_seconds = 15` (timed-out recordings are **not** silently routed).
 
 ## 4. Language & Privacy

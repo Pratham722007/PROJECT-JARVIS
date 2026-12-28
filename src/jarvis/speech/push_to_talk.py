@@ -23,23 +23,15 @@ class KeyCapabilities:
 
 
 def detect_console_ptt_support() -> KeyCapabilities:
-    """Detect whether the current interactive Windows terminal supports focused key-up polling."""
-    if sys.platform != "win32" or not sys.stdin.isatty():
-        return KeyCapabilities(
-            hold_to_talk_available=False,
-            mode_label="toggle (/listen + Enter to stop)",
-            detail=(
-                "Non-interactive or non-Windows terminal detected; "
-                "use /listen (press Enter to stop) instead of F8 hold-to-talk."
-            ),
-        )
+    """Report the recording control that is actually wired into the CLI.
+
+    Hold-to-talk stays off: Windows Terminal does not expose a console window that can prove
+    focus, and JARVIS does not install global keyboard hooks.
+    """
     return KeyCapabilities(
-        hold_to_talk_available=True,
-        mode_label="focused hold-to-talk (hold F8, release to stop; Esc cancels)",
-        detail=(
-            "Uses focused Windows console polling (no global keyboard hooks or admin rights). "
-            "If your terminal intercepts F8, use /listen as a fallback."
-        ),
+        hold_to_talk_available=False,
+        mode_label="press Enter to stop, Esc to cancel (/listen)",
+        detail="F8 hold-to-talk is not connected; use /listen and press Enter to stop.",
     )
 
 

@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -481,6 +481,43 @@ def test_browser_invalid_input_retry_and_4_tab_recovery(tmp_path: Path) -> None:
     assert report.live_accuracy == 1.0
     # Targeted run must NOT declare overall Phase 6 ready!
     assert "TARGETED RUN ONLY" in report.phase6_readiness
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_setup_can_select_tab_a_only_with_typed_confirmation(
+    tmp_path: Path, approve: bool
+) -> None:
+    """From the owner's run: right window, tab B selected, and '4' typed at the prompt."""
+    chrome = WindowIdentity(501, 5001, 1.0, "chrome", "chrome.exe", "normal", True,
+                            "Google Chrome • Window 1")
+    br_ad = _HarnessFakeBrowser(tab_count=3, active_index=1, fixture_match=True)
+    real_diag = br_ad.diag
+
+    def _diag(win: WindowIdentity) -> TabStripDiagnostic:
+        diag = real_diag(win)
+        wrong = diag.selected_index != 0
+        return replace(diag, diagnosis="wrong_active") if wrong else diag
+
+    answers = iter(["START", "1", "4", "A", *([] if approve else ["skip", "skip"])])
+    logs: list[str] = []
+
+    def _input(prompt: str) -> str:
+        m = re.search(r"'(/confirm \d+)'", prompt)
+        if m and approve:
+            return m.group(1)
+        return next(answers)
+
+    report, _, _ = run_live_suite(
+        REPO_ROOT, mode="tabs-only", report_dir=tmp_path,
+        windows_adapter=_HarnessFakeWindows(windows=[chrome]), browser_adapter=br_ad,
+        tab_diag_fn=_diag, offline_preflight_fn=lambda: (True, "mock=OK"),
+        input_fn=_input, output_fn=logs.append,
+    )
+    status = {c.case_id: c.status for c in report.cases}
+    assert any("'4' is not an option here" in line for line in logs)
+    assert status["B02"] == (SuiteStatus.PASS if approve else SuiteStatus.SKIPPED)
+    if not approve:
+        assert br_ad.calls == []
 
 
 # --- 5. Timeout validation & retry-blocked exact 14-ID selection ---

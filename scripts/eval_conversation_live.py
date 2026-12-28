@@ -168,7 +168,12 @@ def main() -> int:
         help="Run against local Ollama qwen3.5:4b (strictly respects 4.00 GiB guard).",
     )
     parser.add_argument("--no-save", action="store_true")
+    parser.add_argument("--only", default="", help="Case ids to run, for example C04,C04b")
     args = parser.parse_args()
+    wanted = {part.strip().lower() for part in args.only.split(",") if part.strip()}
+    cases = [c for c in CONVERSATION_CASES if not wanted or c.id.lower() in wanted]
+    if wanted - {c.id.lower() for c in cases}:
+        parser.error(f"--only accepts: {', '.join(c.id for c in CONVERSATION_CASES)}")
 
     if not args.live:
         print("Phase 3 conversation eval requires --live to query local Ollama qwen3.5:4b.")
@@ -184,13 +189,17 @@ def main() -> int:
     passed = 0
     blocked = 0
 
-    for case in CONVERSATION_CASES:
+    for case in cases:
         assistant = JarvisAssistant(config)
         setup_error: str | None = None
         for turn in case.setup:
             reply = assistant.handle_input(turn)
             if reply.error:
                 setup_error = reply.error
+                break
+            if reply.source != "ai_model":
+                # The model never saw this turn, so the follow-up would not test the model.
+                setup_error = f"setup_not_sent_to_model ({reply.mode})"
                 break
         if setup_error:
             blocked += 1
@@ -227,10 +236,13 @@ def main() -> int:
             }
         )
         print(f"[{case.id}] {'PASS' if ok else 'FAIL'} ({reply.wall_time_s:.2f}s)")
+        if not ok:
+            # Fixed public test sentences only; shown on screen and never written to the report.
+            print(f"       Question: {case.followup}\n       Answer  : {reply.text}")
 
     summary = build_summary(
         model=config.ollama.model,
-        total_cases=len(CONVERSATION_CASES),
+        total_cases=len(cases),
         case_results=results,
         ttfts=ttfts,
     )

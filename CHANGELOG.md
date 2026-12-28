@@ -2,6 +2,45 @@
 
 All notable changes to PROJECT JARVIS will be documented in this file.
 
+## [0.6.0-dev] - 2026-12-28 (Phase 6 Browser, Scoped Files, Multi-Step Plans & Routines)
+
+### Added
+- **Phase 6.1A (`src/jarvis/automation/browser.py`, `live_suite.py`):** Marker classification (`A`/`B`/`C`/`OTHER`/`UNREADABLE`) at any tab count, `extra_positions`, `raw_tab_items`/`eligible_tab_items` deduplication, and enhanced B02 diagnosis output.
+- **Phase 6.1B (`src/jarvis/browser/`, `scripts/fixtures/pages/`):** Strict HTTPS destination registry (`youtube`, `google`, `wikipedia`, `github`, `ollama_docs`), encoded search URL builders, offline HTML fixture page backend (zero network, hostile-page inertness), and optional lazy `PlaywrightPageBackend`.
+- **Phase 6.2 (`src/jarvis/files/`):** Deny-by-default `ScopedFileSandbox` (default empty, Windows canonicalization, ADS/UNC/drive-relative/reserved-name/reparse-point rejection) and `ScopedFileService` (bounded metadata search, no-clobber create/note/rename/move, dry-run organize, session `OperationJournal` undo).
+- **Phase 6.3 (`src/jarvis/skills/`):** Capability registry (`explorer`, `chrome_edge_tabs`, `controlled_page`, `notepad_note`, `pdf_text`, `editor_workspace`, `media_playback` honestly unavailable) and bounded local document summarizer (tool dispatch disabled; honest excerpt fallback; optional `pypdf`).
+- **Phase 6.4 (`src/jarvis/planning/`):** Immutable `ExecutionPlan` (`max 5` steps), quoted literal safety, whole-plan rejection on prohibited steps, single-lock `MultiStepRunner`, and in-process monotonic `FocusTimer`.
+- **Phase 6.5 (`src/jarvis/routines/`, `config/routines.example.toml`):** Strict declarative TOML routines (`study`, `coding`, `entertainment`), recursion/shell/env rejection, missing-alias prompts, and SHA-256 hash invalidation.
+- **Phase 6.6 (`src/jarvis/interfaces/cli.py`):** Lazy CLI commands `/permissions`, `/grant`, `/revoke`, `/files`, `/plan`, `/routines`, `/routine`, `/timer`, `/skills`; cleared on `/forget`, `/new`, `/reset`, `/stop`, and `/exit`.
+- Evaluation runner `scripts/verify_phase6.py` (`offline`, `preflight`, `simulate`, `live-suite`, `browser`, `files`, `apps`, `workflows`, `routines`, `permissions`) and offline suite `tests/test_phase6.py`.
+- Report: `docs/phase_6_report.md`.
+
+### Completed after the first Phase 6 draft
+- Plans, routines and file changes now really run, one step at a time, through the existing `/confirm <id>` gate (`planning/workflow.py`, `planning/intents.py`, `automation/launcher.py`). Previously they could only be previewed.
+- `/files` can create, note, rename, move, organize, open and undo; `/page` controls a hidden temporary browser on approved sites; `/plan run`, `/routine run`, natural-language timers, file search and summaries added.
+- Local summaries use Qwen when memory allows and otherwise show a labelled excerpt with the reason.
+- `scripts/verify_phase6.py`: working `live-suite` (`L01–L11`, `--only`), `voice-loop` and `page-check`. `scripts/verify_phase5.py --mode open-test-browser` opens a throwaway window with tabs A, B, C.
+
+### Fixed
+- Spoken or typed "stop", "cancel" and "do not ..." now clear the waiting action and plan; `/stop` also withdraws folders, the timer and the page session.
+- Plan numbers (`P3`) can no longer be confused with `/confirm` numbers.
+- Sensitive or hidden folders are blocked anywhere in a path, and an approved folder itself cannot be renamed or moved.
+- `/grant` keeps quotes and double spaces in paths.
+- Long spoken replies no longer lose their first sentences.
+- Pressing Enter to stop `/listen` can no longer swallow the next typed line; Esc cancels. The console F8 key was advertised but never connected, so it is no longer mentioned.
+- Verification scripts return a non-zero code when checks were blocked, skipped, cancelled or unverified; the last B02 reading is kept when setup is ended early; tab checks fail if the fixture tabs changed.
+- Found by the owner's live run:
+  - "in that order" was refused as a purchase, so the model never saw the sentence. This caused the long-standing C04 conversation failure, which earlier reports blamed on the model. The evaluation now reports a setup sentence that never reaches the model.
+  - Windows volume and mute failed with the installed pycaw version.
+  - Pages opened in Chrome or Edge could never be verified, because the address bar was looked up the wrong way.
+  - Timers accept seconds ("start a 10s timer"), and "search for YouTube for ..." and more battery phrases are understood.
+  - `/grant` says when a folder does not exist instead of calling it a link.
+  - Quiet speech with pauses around it was rejected as silence. Loudness is now taken from the loudest 160 ms, and the message shows the Windows microphone level.
+  - Windows refused to bring the browser forward from a terminal, so tab actions stopped. The focus request now joins the front window's input queue for one call, and a refusal is explained. Not yet confirmed live (`B03–B10`).
+  - Tab setup can select tab A for you after a typed `/confirm`, rejects unknown answers, and reuses a test window that is already open.
+  - The tab checks mark the test window, `--open-test-browser` opens it, and the voice check explains failures and retries.
+- "Open Chrome, please", "Could you ...", "I want to ...", battery, RAM and "12% of 450" are answered without the language model.
+
 ## [0.5.1-dev] - 2026-12-28 (Phase 5.1 Automated Supervised Live Evaluation)
 
 ### Added

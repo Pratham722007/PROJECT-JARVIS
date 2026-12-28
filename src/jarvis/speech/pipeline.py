@@ -91,6 +91,8 @@ class VoicePipeline:
             lambda: get_memory_snapshot(config.performance)
         )
         self._device_query_fn = device_query_fn
+        # Optional supervised handler tried before chat (it can preview, never approve).
+        self.command_handler: Callable[[str], AssistantReply | None] | None = None
         self._state = VoiceState.IDLE
         self._lock = threading.Lock()
         self._cancel_event = threading.Event()
@@ -353,7 +355,9 @@ class VoicePipeline:
         # Note: JarvisAssistant.handle_input runs deterministic routing first, then
         # applies the Phase 1.5 LLM memory policy only if the input is a QUESTION.
         self._set_state(VoiceState.ANSWERING, "Processing...")
-        reply = self.assistant.handle_input(raw_transcript, on_token=on_token)
+        reply = self.command_handler(raw_transcript) if self.command_handler else None
+        if reply is None:
+            reply = self.assistant.handle_input(raw_transcript, on_token=on_token)
         route_elapsed = round(time.perf_counter() - route_start, 3)
 
         if not self._is_current(req_id):

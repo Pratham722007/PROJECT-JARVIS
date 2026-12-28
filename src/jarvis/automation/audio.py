@@ -31,10 +31,7 @@ class RealAudioEndpointAdapter:
 
     def _get_endpoint(self) -> tuple[object | None, str, str]:
         try:
-            from ctypes import POINTER, cast
-
-            from comtypes import CLSCTX_ALL
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+            from pycaw.pycaw import AudioUtilities
         except ImportError as exc:
             return None, "", f"pycaw/comtypes is not installed: {exc}"
 
@@ -43,9 +40,7 @@ class RealAudioEndpointAdapter:
             if dev is None:
                 return None, "", "No default Windows playback endpoint found."
             endpoint_id = str(getattr(dev, "id", "") or "default-speakers")
-            interface = dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            volume = cast(interface, POINTER(IAudioEndpointVolume))
-            return volume, endpoint_id, ""
+            return dev.EndpointVolume, endpoint_id, ""
         except Exception as exc:
             return None, "", f"Windows Core Audio unavailable: {exc}"
 
@@ -120,3 +115,18 @@ def read_battery_status() -> str:
     pct = int(round(float(batt.percent)))
     plug = "plugged in" if batt.power_plugged else "on battery"
     return f"Battery is at {pct}% ({plug})."
+
+
+def read_microphone_setting() -> str:
+    """Describe the Windows microphone level and mute state (never records or changes it)."""
+    try:
+        from pycaw.pycaw import AudioUtilities
+
+        device = AudioUtilities.CreateDevice(AudioUtilities.GetMicrophone())
+        volume = device.EndpointVolume
+        level = int(round(float(volume.GetMasterVolumeLevelScalar()) * 100.0))
+        if volume.GetMute():
+            return "Your microphone is muted in Windows."
+        return f"Your Windows microphone level is {level}%."
+    except Exception:
+        return ""

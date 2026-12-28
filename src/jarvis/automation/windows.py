@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from typing import Protocol
+from typing import Any, Protocol
 
 from jarvis.automation.catalog import APPROVED_APP_SPECS, resolve_trusted_executable
 from jarvis.automation.results import ActionStatus, ExecutionResult
@@ -199,13 +199,32 @@ class RealWindowsAdapter:
             verify_ms=verify_ms,
         )
 
-    def _issue_focus_once(self, hwnd: int) -> None:
+    def _issue_focus_once(self, hwnd: int, *, user32: Any = None, kernel32: Any = None) -> None:
+        """Make one focus request, with no keystrokes and no change to Windows settings.
+
+        Windows ignores such requests from a program that is not in front, which is always the
+        case for a program inside a terminal. Joining the front window's input queue for the
+        duration of this one call is the usual way to be allowed to hand focus over.
+        """
         import ctypes
 
-        user32 = ctypes.windll.user32
+        user32 = user32 or ctypes.windll.user32
+        kernel32 = kernel32 or ctypes.windll.kernel32
         if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        user32.SetForegroundWindow(hwnd)
+        own_thread = kernel32.GetCurrentThreadId()
+        front = user32.GetForegroundWindow()
+        front_thread = user32.GetWindowThreadProcessId(front, None) if front else 0
+        joined = bool(
+            front_thread
+            and front_thread != own_thread
+            and user32.AttachThreadInput(own_thread, front_thread, True)
+        )
+        try:
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if joined:
+                user32.AttachThreadInput(own_thread, front_thread, False)
 
     def focus_window(
         self,

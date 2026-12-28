@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -985,6 +985,7 @@ def _prompt_window_choice(
     *,
     input_fn: Callable[[str], str],
     output_fn: Callable[[str], None],
+    note_fn: Callable[[WindowIdentity], str] | None = None,
 ) -> tuple[str, WindowIdentity | None]:
     """Safe selection loop supporting retry on bad input (e.g. `[1-1]`), refresh, skip, abort."""
     while True:
@@ -1008,6 +1009,7 @@ def _prompt_window_choice(
             output_fn(
                 f"  [{idx}] {win.label} | state={win.window_state} "
                 f"| class={win.window_class or 'n/a'} | hwnd={win.hwnd}"
+                + (note_fn(win) if note_fn is not None and len(candidates) > 1 else "")
             )
         try:
             raw = input_fn(
@@ -1470,6 +1472,23 @@ def _run_app_tests(
 # --- Targeted B01–B10 runner with interactive recovery ---
 
 
+def _attach_b02_diagnostic(
+    cases: list[SuiteCaseResult], diag: TabStripDiagnostic | None
+) -> None:
+    """Keep the last privacy-safe B02 reading when setup ends early (no titles or URLs)."""
+    if diag is None:
+        return
+    active = diag.selected_index + 1 if diag.selected_index is not None else None
+    note = (
+        f" Last reading: tabs={diag.tab_count}, active_tab={active}, "
+        f"diagnosis={diag.diagnosis}, markers={list(diag.marker_classification)}, "
+        f"extra_positions={list(diag.extra_positions)}, code={diag.error_code or 'none'}"
+    )
+    for idx, case in enumerate(cases):
+        if case.case_id == "B02":
+            cases[idx] = replace(case, observed=case.observed + note)
+
+
 def _run_browser_tests(
     ctrl: AutomationController,
     router: CommandRouter,
@@ -1509,6 +1528,15 @@ def _run_browser_tests(
         "Select tab 1 (A) before continuing."
     )
 
+    def _test_window_note(win: WindowIdentity) -> str:
+        """Point out the window that holds the test tabs (checked in memory only)."""
+        diag = tab_diag_fn(win)
+        if not {"A", "B", "C"} <= set(diag.marker_classification):
+            return ""
+        if diag.diagnosis == "ok":
+            return "   <-- TEST WINDOW, ready: choose this one"
+        return "   <-- TEST WINDOW (tab A is not selected yet)"
+
     def _select_and_verify_b02() -> tuple[str, WindowIdentity | None, TabStripDiagnostic | None]:
         while True:
             sel_status, selected = _prompt_window_choice(
@@ -1516,6 +1544,7 @@ def _run_browser_tests(
                 lambda: [w for w in windows.list_windows() if w.app_id in SUPPORTED_BROWSER_IDS],
                 input_fn=input_fn,
                 output_fn=output_fn,
+                note_fn=_test_window_note,
             )
             if sel_status == "abort":
                 return "abort", None, None
@@ -1567,27 +1596,63 @@ def _run_browser_tests(
                 if diag.error:
                     output_fn(f"    Observed: error={diag.error} (code={diag.error_code})")
                 else:
+                    markers_txt = (
+                        "[" + ", ".join(diag.marker_classification) + "]"
+                        if diag.marker_classification
+                        else "[]"
+                    )
+                    extra_txt = (
+                        f", extra_positions={list(diag.extra_positions)}"
+                        if diag.extra_positions
+                        else ""
+                    )
                     output_fn(
                         f"    Observed: tabs={diag.tab_count}, active_tab={active_1}, "
-                        f"fixture_order_match={diag.fixture_order_match}"
+                        f"diagnosis={diag.diagnosis}, markers={markers_txt}{extra_txt}"
                     )
                 output_fn(
                     "    Strip diagnostic (no titles/URLs): "
                     f"raw_controls={diag.raw_tab_controls}, "
                     f"filtered={diag.filtered_webpage_or_empty}, "
                     f"deduped={diag.deduped_wrappers}, "
-                    f"eligible_strips={diag.eligible_strips}"
+                    f"eligible_strips={diag.eligible_strips}, "
+                    f"raw_items={diag.raw_tab_items}, "
+                    f"eligible_items={diag.eligible_tab_items}"
                 )
-                output_fn(
-                    "    Inspect ONLY your disposable test window, remove any extra test tab "
-                    "yourself, select tab 1 (A), and return here."
-                )
-                try:
-                    nxt = input_fn(
-                        "    Press Enter to recheck, or type 'reselect', 'skip', or 'abort': "
-                    ).strip().lower()
-                except (EOFError, KeyboardInterrupt):
-                    return "abort", selected, diag
+                # Only tab A is missing: JARVIS may propose selecting it, and B02 is read again.
+                can_select_a = diag.diagnosis == "wrong_active" and marker_ok and ctrl.armed
+                if can_select_a:
+                    output_fn(
+                        "    This is a test window, but another tab is selected in it. Type A to "
+                        "let JARVIS select tab A (needs /confirm), or click tab A yourself."
+                    )
+                else:
+                    output_fn(
+                        "    Inspect ONLY your disposable test window, remove any extra test tab "
+                        "yourself, select tab 1 (A), and return here."
+                    )
+                while True:
+                    try:
+                        nxt = input_fn(
+                            "    Press Enter to recheck, or type "
+                            + ("'A', " if can_select_a else "")
+                            + "'reselect' (choose another window), 'skip', or 'abort': "
+                        ).strip().lower()
+                    except (EOFError, KeyboardInterrupt):
+                        return "abort", selected, diag
+                    if nxt in {"", "recheck", "reselect", "skip", "abort", "stop", "quit"} or (
+                        nxt == "a" and can_select_a
+                    ):
+                        break
+                    output_fn(f"    {nxt!r} is not an option here. To change window: reselect")
+                if nxt == "a":
+                    outcome, _ = _prompt_for_confirm(
+                        ctrl,
+                        lambda: ctrl.propose("select_tab", args={"tab_index": 1}, source="typed"),
+                        input_fn=input_fn, output_fn=output_fn,
+                    )
+                    if outcome == "aborted":
+                        return "abort", selected, diag
                 if nxt == "reselect":
                     break
                 if nxt == "skip":
@@ -1603,6 +1668,7 @@ def _run_browser_tests(
     prep_outcome, selected, b02_diag = _select_and_verify_b02()
     if prep_outcome == "abort":
         _mark_remaining_cancelled(cases, todo, "User aborted browser setup.", prior_statuses)
+        _attach_b02_diagnostic(cases, b02_diag)
         return cases, "User aborted during browser setup."
     if prep_outcome == "skip" or selected is None:
         for cid, grp, name, cmd in todo:
@@ -1611,6 +1677,7 @@ def _run_browser_tests(
                 "Disposable A/B/C browser window", "Skipped by user during browser setup",
                 prior_status=prior_statuses.get(cid, ""),
             ))
+        _attach_b02_diagnostic(cases, b02_diag)
         return cases, ""
 
     if "B01" in selected_ids and not run_b01_as_prereq:
@@ -1688,8 +1755,11 @@ def _run_browser_tests(
             )
             return False, "Safety stop: wrong foreground window detected."
 
-        ok_tab = (not diag_after.error) and diag_after.selected_index == (
-            expected_active_1based - 1
+        # A tab number alone is not enough if the fixture tabs were changed or reordered.
+        ok_tab = (
+            (not diag_after.error)
+            and diag_after.selected_index == (expected_active_1based - 1)
+            and diag_after.fixture_order_match is not False
         )
         obs_sel = (diag_after.selected_index + 1) if diag_after.selected_index is not None else "?"
         cases.append(SuiteCaseResult(
@@ -1697,7 +1767,8 @@ def _run_browser_tests(
             SuiteStatus.PASS if ok_tab else SuiteStatus.FAIL,
             phrase, f"active tab {expected_active_1based} of {diag_after.tab_count}",
             f"active tab {obs_sel} of {diag_after.tab_count}"
-            + (f" ({diag_after.error})" if diag_after.error else ""),
+            + (f" ({diag_after.error})" if diag_after.error else "")
+            + (" (fixture tabs changed)" if diag_after.fixture_order_match is False else ""),
             routing_ms=dec.latency_ms, dispatch_ms=exec_res.dispatch_ms,
             verify_ms=round(exec_res.verify_ms + vms, 2), dispatched=True,
             prior_status=prior_statuses.get(cid, ""),

@@ -47,7 +47,7 @@ HELP_TEXT = """Available slash commands:
 Phase 2 voice controls (opt-in; text mode is default):
   /voice             Enable voice controls for this session (does NOT record)
   /text              Return to keyboard-only mode and release voice resources
-  /listen            Capture one explicit utterance (press Enter to stop, or F8 hold)
+  /listen            Capture one explicit utterance (press Enter to stop, Esc to cancel)
   /mic               List microphone input devices without recording
   /mic-test          Run a short, explicitly confirmed microphone level test
   /language [code]   Show or select speech language: auto, en, or hi
@@ -76,11 +76,37 @@ Phase 5 supervised Windows controls (simulation is ALWAYS default on startup):
   /confirm <id>      Approve the exact displayed pending action once
   /cancel            Discard pending action or voice work
 
+Phase 6 plans, files, pages and routines (nothing runs without your /confirm):
+  /permissions       Show control mode, approved folders and timer
+  /grant <name> <folder path> <list_only|read_content|write>  Approve a folder (this session)
+  /revoke <name>     Withdraw an approved folder
+  /files find|recent|largest <name> [text]     Search names, dates or sizes
+  /files summarize <name> <file>               Summarize .txt .md .html .csv .log .pdf locally
+  /files open <name>                           Open the folder in File Explorer
+  /files mkdir <name> <new folder>             Create a folder
+  /files note <name> <file> = <text>           Create a new .txt note
+  /files rename <name> <file> -> <new name>    Rename (never overwrites)
+  /files move <name> <file> -> <new path>      Move inside the same approved folder
+  /files organize <name> [apply]               Preview (or propose) grouping files by type
+  /files history     List changes made this session
+  /files undo [id]   Undo a rename or move (latest if no id)
+  /plan <request>    Preview a multi-step plan
+  /plan run|status|cancel   Start or continue, show, or drop the current plan
+  /routines          List routines
+  /routine show|preview|run <name>
+  /page open <site> | search <site> <words>    Load an approved site in a hidden browser
+  /page read|summarize|find <words>|scroll up|down|back|forward|refresh|close
+  /timer start <minutes, or 10s> | status | cancel
+  /skills            Show what is ready on this laptop
+
 Examples:
   What is artificial intelligence?
   Switch to Chrome
   Open Notepad
   Next tab please
+  Open Chrome and search YouTube for Python tutorials
+  Start a 25 minute timer
+  Create folder Test in study and create note Ideas with 'my first note'
   How do I switch tabs?"""
 
 
@@ -95,6 +121,128 @@ class _CliSessionState:
         self._pipeline: Any = None
         self._tts: Any = None
         self._automation: Any = None
+        self._file_service: Any = None
+        self._planner_runner: Any = None
+        self._routines: Any = None
+        self._timer: Any = None
+        self._workflow: Any = None
+        self._page: Any = None
+        self.last_voice: Any = None  # Outcome of the latest /listen (memory only).
+
+    def get_workflow(self) -> Any:
+        if self._workflow is None:
+            from jarvis.planning.workflow import WorkflowCoordinator
+
+            def _ram_text() -> str:
+                snap = get_memory_snapshot(self.config.performance)
+                return f"Available RAM: {snap.available_gib:.2f} of {snap.total_gib:.2f} GiB."
+
+            self._workflow = WorkflowCoordinator(
+                controller=self.get_automation(),
+                files=self.get_file_service(),
+                timer=self.get_timer(),
+                runner=self.get_planner_runner(),
+                ram_text_fn=_ram_text,
+            )
+        return self._workflow
+
+    def get_page(self) -> Any:
+        if self._page is None:
+            from jarvis.browser.page_backend import PlaywrightPageBackend
+
+            self._page = PlaywrightPageBackend()
+        return self._page
+
+    def say(self, text: str) -> None:
+        if text and self._tts is not None and self._tts.enabled:
+            self._tts.speak_text(text)
+
+    def cancel_plan(self) -> None:
+        if self._workflow is not None:
+            self._workflow.cancel()
+        if self._planner_runner is not None:
+            self._planner_runner.cancel()
+
+    def cancel_all(self) -> str:
+        """Drop every waiting approval and plan. Control mode, grants and timer are kept."""
+        self.assistant.cancel_active()
+        if self._pipeline is not None and self._pipeline.state.value != "ANSWERING":
+            self._pipeline.cancel()
+        self.cancel_plan()
+        if self._automation is not None:
+            self._automation.cancel_pending()
+        if self._tts is not None:
+            self._tts.stop_playback()
+        return "Cancelled any pending action, plan, voice, playback, or AI work."
+
+    def stop_all(self) -> str:
+        """Emergency stop: cancel everything, turn live control off, withdraw all folders."""
+        self.cancel_all()
+        if self._automation is not None:
+            self._automation.disarm()
+        if self._file_service is not None:
+            self._file_service.sandbox.revoke_all()
+        if self._timer is not None:
+            self._timer.cancel()
+        if self._page is not None:
+            self._page.close()
+        return (
+            "Stopped. Pending work is cancelled, live control is off, and approved folders "
+            "are withdrawn."
+        )
+
+    def close(self) -> None:
+        """Release everything this session owns before exit."""
+        if self._automation is not None:
+            self._automation.forget_session()
+        self.reset_phase6_session()
+        self.disable_voice()
+        self.shutdown_tts()
+
+    def get_file_service(self) -> Any:
+        if self._file_service is None:
+            from jarvis.files.service import ScopedFileService
+
+            self._file_service = ScopedFileService()
+        return self._file_service
+
+    def get_planner_runner(self) -> Any:
+        if self._planner_runner is None:
+            from jarvis.planning.runner import MultiStepRunner
+
+            self._planner_runner = MultiStepRunner()
+        return self._planner_runner
+
+    def get_routines(self) -> Any:
+        if self._routines is None:
+            from jarvis.routines.manager import RoutineManager
+
+            local_path = self.config.project_root / "config" / "local_routines.toml"
+            example_path = self.config.project_root / "config" / "routines.example.toml"
+            target = local_path if local_path.is_file() else example_path
+            self._routines = RoutineManager(target if target.is_file() else None)
+        return self._routines
+
+    def get_timer(self) -> Any:
+        if self._timer is None:
+            from jarvis.planning.runner import FocusTimer
+
+            def _finished(message: str) -> None:
+                print(f"\n\a[TIMER] {message}")
+                self.say(message)
+
+            self._timer = FocusTimer(on_finish=_finished)
+        return self._timer
+
+    def reset_phase6_session(self) -> None:
+        if self._file_service is not None:
+            self._file_service.sandbox.revoke_all()
+            self._file_service.journal.clear()
+        self.cancel_plan()
+        if self._timer is not None:
+            self._timer.cancel()
+        if self._page is not None:
+            self._page.close()
 
     def get_automation(self) -> Any:
         if self._automation is None:
@@ -156,7 +304,7 @@ def _build_banner(config: JarvisConfig) -> str:
         "AI Engine      : Ollama\n"
         f"Language Model : {config.ollama.model}\n"
         "Inference      : Local\n"
-        "Automation     : Simulation only\n"
+        "Automation     : Simulation only (until you type /control on)\n"
         "Voice Input    : Opt-in (/voice — text mode active)\n"
         f"Voice Output   : {'Enabled' if config.tts.enabled else 'Opt-in (/tts on)'}\n"
         "\n"
@@ -333,6 +481,34 @@ def _cli_review_callback(transcript: str) -> tuple[str, str]:
     return "submit", transcript
 
 
+def _wait_for_stop_key(
+    stop_event: threading.Event, finished: threading.Event, on_cancel: Any
+) -> None:
+    """Stop recording on Enter and cancel on Esc, then let go of the keyboard."""
+    if sys.platform == "win32" and sys.stdin is not None and sys.stdin.isatty():
+        import msvcrt
+        import time
+
+        while not finished.is_set():
+            if not msvcrt.kbhit():
+                time.sleep(0.03)
+                continue
+            key = msvcrt.getwch()
+            if key in "\r\n":
+                stop_event.set()
+                return
+            if key in "\x1b\x03":
+                on_cancel()
+                return
+        return
+    try:
+        input()
+    except (EOFError, KeyboardInterrupt):
+        on_cancel()
+        return
+    stop_event.set()
+
+
 def _run_interactive_listen(session: _CliSessionState) -> str:
     from jarvis.speech.whisper_engine import WhisperCppEngine
 
@@ -352,61 +528,84 @@ def _run_interactive_listen(session: _CliSessionState) -> str:
     stop_event = threading.Event()
     print(
         f"Ready to record up to {cfg.speech.max_recording_seconds}s "
-        f"(language={session.language}). Press Enter to STOP recording (Ctrl+C cancels)."
+        f"(language={session.language}). Press Enter to STOP recording (Esc cancels)."
     )
 
-    def _wait_enter() -> None:
-        try:
-            input()
-        except (EOFError, KeyboardInterrupt):
-            pipeline.cancel()
-            return
-        stop_event.set()
-
-    stopper = threading.Thread(target=_wait_enter, daemon=True)
+    finished = threading.Event()
+    stopper = threading.Thread(
+        target=_wait_for_stop_key, args=(stop_event, finished, pipeline.cancel), daemon=True
+    )
     stopper.start()
 
+    def _end_key_watch() -> None:
+        # Must happen before anything else reads the keyboard, or a typed line could be lost.
+        finished.set()
+        stopper.join(timeout=0.2)
+
+    def _review(transcript: str) -> tuple[str, str]:
+        _end_key_watch()
+        return _cli_review_callback(transcript)
+
     streamed = False
+    tts = session._tts if (session._tts is not None and session._tts.enabled) else None
+    tts_turn: tuple[int, int] | None = None
+    spoken_reply = ""
 
     def _on_token(token: str) -> None:
-        nonlocal streamed
+        nonlocal streamed, tts_turn
         if not streamed:
             sys.stdout.write("JARVIS: ")
             streamed = True
+            if tts is not None:
+                tts_turn = tts.begin_turn()
         sys.stdout.write(token)
         sys.stdout.flush()
+        if tts is not None and tts_turn is not None:
+            tts.feed_token(token, generation=tts_turn[0], request_id=tts_turn[1])
 
+    def _command_handler(transcript: str) -> Any:
+        """Voice may only preview actions; approval is always a typed /confirm."""
+        from jarvis.core.types import AssistantReply
+
+        nonlocal spoken_reply
+        handled, disp, spk = _route_through_automation(transcript, session, source="voice")
+        if not handled:
+            return None
+        spoken_reply = spk
+        return AssistantReply(text=disp, source="deterministic", mode="simulation")
+
+    pipeline.command_handler = _command_handler
     try:
         result = pipeline.run_utterance(
             stop_event=stop_event,
-            review_callback=_cli_review_callback if cfg.speech.review_transcript else None,
+            review_callback=_review if cfg.speech.review_transcript else None,
             on_token=_on_token,
         )
     except KeyboardInterrupt:
         pipeline.cancel()
         return "Voice request cancelled."
+    finally:
+        _end_key_watch()
+        pipeline.command_handler = None
 
+    session.last_voice = result
     if streamed:
         print()
+    if result.transcript and not cfg.speech.review_transcript:
+        print(f'Heard: "{result.transcript}"')
     if result.cancelled:
         return "Voice request cancelled."
     if result.error:
+        if "too quiet" in result.error:
+            from jarvis.automation.audio import read_microphone_setting
+
+            return f"{read_microphone_setting()} Raise it in Settings > System > Sound > Input."
         return result.error
     if result.reply is not None and not streamed:
-        # Voice-originated desktop actions go through supervised preview (never auto-dispatch).
-        if result.transcript:
-            handled, disp, spk = _route_through_automation(
-                result.transcript, session, source="voice"
-            )
-            if handled:
-                if session._tts is not None and session._tts.enabled:
-                    session._tts.speak_text(spk)
-                return disp
-        if session._tts is not None and session._tts.enabled:
-            session._tts.speak_text(result.reply.text)
+        session.say(spoken_reply or result.reply.text)
         return result.reply.text
-    if streamed and session._tts is not None and session._tts.enabled and result.reply is not None:
-        session._tts.speak_text(result.reply.text)
+    if tts is not None and tts_turn is not None:
+        tts.flush_turn(generation=tts_turn[0], request_id=tts_turn[1])
     return ""
 
 
@@ -444,6 +643,294 @@ def _run_mic_level_test(config: JarvisConfig) -> str:
     )
 
 
+def _split_args(text: str) -> list[str]:
+    """Split on spaces, keeping "quoted parts" whole and backslashes untouched."""
+    import re
+
+    return [q or w for q, w in re.findall(r'"([^"]*)"|(\S+)', text)]
+
+
+def _summarize(session: _CliSessionState, extract: Any) -> str:
+    """Summarize untrusted text locally, or show a clearly labelled excerpt instead."""
+    from jarvis.skills.summarizer import summarize_document_local
+
+    assistant = session.assistant
+    res = summarize_document_local(
+        extract,
+        llm_summarize_fn=assistant.summarize_untrusted,
+        can_use_llm=True,
+        prompt_fits_fn=assistant.untrusted_prompt_fits,
+    )
+    if not res.ok:
+        return f"Could not read it: {res.error}"
+    why = f"\nReason: {res.error}" if res.error and not res.is_ai_summary else ""
+    return f"[{res.label}]{why}\n{res.text}"
+
+
+def _summarize_file(session: _CliSessionState, alias: str, rel: str) -> str:
+    from jarvis.files.sandbox import FileScope
+    from jarvis.skills.summarizer import extract_document_text
+
+    path, _, err = session.get_file_service().sandbox.resolve_scoped(
+        alias, rel, required_scope=FileScope.READ_CONTENT
+    )
+    if path is None:
+        return f"{err} To allow reading: /grant {alias} <full folder path> read_content"
+    return _summarize(session, extract_document_text(path))
+
+
+def _find_files(session: _CliSessionState, query: str, alias: str = "") -> str:
+    fs = session.get_file_service()
+    names = [alias] if alias else [g.alias for g in fs.sandbox.list_grants()]
+    if not names:
+        return (
+            "I can only search folders you approve. Example:\n"
+            "  /grant docs C:\\Users\\you\\Documents list_only"
+        )
+    lines: list[str] = []
+    for name in names:
+        res = fs.find_by_name(name, query)
+        lines.append(res.message)
+        lines.extend(f"  - {name}: {m.relative_path}" for m in res.matches[:10])
+    return "\n".join(lines)
+
+
+def _undo_file_change(session: _CliSessionState, op_id: int | None = None) -> str:
+    fs = session.get_file_service()
+    entries = [e for e in fs.journal.list_entries() if e.kind in {"rename", "move"}]
+    entry = next((e for e in reversed(entries) if op_id is None or e.op_id == op_id), None)
+    if entry is None:
+        return "There is no rename or move to undo in this session."
+    return session.get_workflow().propose_file_change(
+        f"Undo #{entry.op_id}: move '{entry.dst_rel}' back to '{entry.src_rel}' "
+        f"in '{entry.alias}'",
+        lambda: fs.undo_entry(entry.op_id),
+    ).message
+
+
+def _routine_plan(session: _CliSessionState, key: str) -> Any:
+    rm = session.get_routines()
+    rm.reload()
+    grants = {g.alias for g in session.get_file_service().sandbox.list_grants()}
+    return rm.build_preview_plan(key, granted_aliases=grants)
+
+
+def _route_workflow(
+    text: str, session: _CliSessionState, *, source: str, force_simulate: bool
+) -> Any:
+    """Handle ordinary-language Phase 6 requests. Returns None when it is not one."""
+    from jarvis.planning.intents import parse_workflow, routine_key
+    from jarvis.planning.planner import build_deterministic_plan
+    from jarvis.planning.workflow import WorkflowReply
+
+    intent = parse_workflow(text)
+    if intent is None:
+        key = routine_key(text)
+        if not key or session.get_routines().resolve(key) is None:
+            return None
+        return session.get_workflow().start(
+            _routine_plan(session, key), source=source, force_simulate=force_simulate
+        )
+    if intent.kind == "plan":
+        return session.get_workflow().start(
+            build_deterministic_plan(intent.text, source=source),
+            source=source, force_simulate=force_simulate,
+        )
+    if intent.kind == "timer_status":
+        return WorkflowReply(session.get_timer().status_text())
+    if intent.kind == "find":
+        found = _find_files(session, intent.text, intent.alias)
+        return WorkflowReply(found, found.splitlines()[0])
+    if intent.kind == "summarize_help":
+        return WorkflowReply(
+            "Tell me which file, for example: summarize lecture.pdf in study",
+            "Tell me which file and folder.",
+        )
+    if force_simulate:
+        return WorkflowReply(f"[SIMULATION] I would handle: {text.strip()}\nNothing was changed.")
+    if intent.kind == "timer_start":
+        return WorkflowReply(session.get_timer().start(seconds=intent.seconds)[1])
+    if intent.kind == "timer_help":
+        return WorkflowReply("How long? For example: start a 10 minute timer")
+    if intent.kind == "timer_cancel":
+        return WorkflowReply(session.get_timer().cancel())
+    if intent.kind == "undo":
+        return WorkflowReply(_undo_file_change(session))
+    alias = intent.alias
+    if not alias:
+        grants = session.get_file_service().sandbox.list_grants()
+        if len(grants) != 1:
+            return WorkflowReply(
+                f"Which approved folder is it in? For example: summarize {intent.text} in study",
+                "Which approved folder is it in?",
+            )
+        alias = grants[0].alias
+    summary = _summarize_file(session, alias, intent.text)
+    return WorkflowReply(summary, summary.split("\n", 1)[-1])
+
+
+def _handle_files_command(raw: str, session: _CliSessionState) -> str:
+    """Typed-only /files dispatcher. Every change is proposed behind `/confirm <id>`."""
+    from jarvis.files.sandbox import FileScope
+
+    usage = "Usage: /files <find|recent|largest|summarize|open|mkdir|note|rename|move|"
+    usage += "organize|history|undo> <name> ... (see /help)"
+    parts = raw.strip().split(maxsplit=3)
+    sub = parts[1].lower() if len(parts) > 1 else ""
+    fs = session.get_file_service()
+    if sub == "history":
+        rows = [
+            f"  #{e.op_id} {e.kind} in '{e.alias}': "
+            + (f"{e.src_rel} -> {e.dst_rel}" if e.src_rel else e.dst_rel)
+            for e in fs.journal.list_entries()
+        ]
+        return "\n".join(["File changes this session:", *rows]) if rows else (
+            "No file changes were made this session."
+        )
+    if sub == "undo":
+        if len(parts) > 2 and not parts[2].isdigit():
+            return "Usage: /files undo [number]"
+        return _undo_file_change(session, int(parts[2]) if len(parts) > 2 else None)
+    if len(parts) < 3:
+        return usage
+    alias, rest = parts[2], (parts[3].strip() if len(parts) > 3 else "")
+    plain = rest.strip('"')
+    wf = session.get_workflow()
+
+    if sub == "find":
+        return _find_files(session, plain, alias)
+    if sub == "summarize":
+        return _summarize_file(session, alias, plain) if plain else usage
+    if sub == "open":
+        return wf.propose_open("open_folder", alias, plain).message
+    if sub in {"recent", "largest", "organize"}:
+        if sub == "recent":
+            res = fs.find_by_modified_window(alias, extension=plain)
+        elif sub == "largest":
+            res = fs.largest_files(alias)
+        else:
+            res = fs.preview_organize_by_extension(alias)
+            if res.ok and plain.lower() == "apply":
+                return wf.propose_organize(alias, res.move_plan).message
+        lines = [res.message]
+        lines.extend(f"  - {m.relative_path} ({m.size_bytes} B)" for m in res.matches[:10])
+        lines.extend(
+            f"  - {mv.src_rel} -> {mv.dst_rel}" + (" (name already used)" if mv.conflict else "")
+            for mv in res.move_plan[:10]
+        )
+        if res.move_plan:
+            lines.append(f"To propose these moves: /files organize {alias} apply")
+        return "\n".join(lines)
+
+    if sub not in {"mkdir", "note", "rename", "move"}:
+        return f"Unknown /files subcommand {sub!r}. {usage}"
+    root, _, err = fs.sandbox.resolve_scoped(alias, "", required_scope=FileScope.WRITE)
+    if root is None:
+        return f"{err} To allow changes: /grant {alias} <full folder path> write"
+    if sub == "mkdir":
+        if not plain:
+            return "Usage: /files mkdir <name> <new folder>"
+        parent, _, leaf = plain.replace("/", "\\").rpartition("\\")
+        return wf.propose_file_change(
+            f"Create folder '{plain}' in '{alias}'",
+            lambda: fs.create_folder(alias, parent, leaf),
+        ).message
+    sep = "=" if sub == "note" else "->"
+    left, found, right = rest.partition(sep)
+    left, right = left.strip().strip('"'), right.strip()
+    if not (left and found and right):
+        example = "Ideas = remember the milk" if sub == "note" else "old.txt -> new.txt"
+        return f"Usage: /files {sub} <name> {example}"
+    if sub == "note":
+        parent, _, leaf = left.replace("/", "\\").rpartition("\\")
+        return wf.propose_file_change(
+            f"Create note '{left}' in '{alias}' ({len(right)} characters)",
+            lambda: fs.create_note_file(alias, parent, leaf, right),
+        ).message
+    right = right.strip('"')
+    src, _, err = fs.sandbox.resolve_scoped(alias, left, required_scope=FileScope.WRITE)
+    if src is None:
+        return err
+    if sub == "rename":
+        return wf.propose_file_change(
+            f"Rename '{left}' to '{right}' in '{alias}'",
+            lambda: fs.rename_file(alias, left, right),
+        ).message
+    return wf.propose_file_change(
+        f"Move '{left}' to '{right}' in '{alias}'", lambda: fs.apply_move(alias, left, right)
+    ).message
+
+
+def _handle_page_command(args: list[str], session: _CliSessionState) -> str:
+    """Hidden, temporary page session for approved sites. Loading a page needs /confirm."""
+    from jarvis.automation.results import ActionStatus, ExecutionResult
+    from jarvis.browser.registry import APPROVED_DESTINATIONS, build_search_url
+    from jarvis.skills.summarizer import MAX_EXTRACT_CHARS, DocumentExtract
+
+    page = session.get_page()
+    sub = args[0].lower() if args else "status"
+    rest = " ".join(args[1:]).strip()
+    if sub == "status":
+        return page.status_text()
+    if sub == "close":
+        return page.close().message
+    if sub in {"open", "search"}:
+        sites = ", ".join(sorted(APPROVED_DESTINATIONS))
+        if sub == "open":
+            spec = APPROVED_DESTINATIONS.get(rest.lower().replace(" ", "_"))
+            url = spec.base_url if spec else (rest if rest.startswith("https://") else None)
+            err = f"Usage: /page open <site>. Approved sites: {sites}"
+        else:
+            url, err = build_search_url(args[1], " ".join(args[2:])) if len(args) > 2 else (
+                None, f"Usage: /page search <site> <words>. Approved sites: {sites}"
+            )
+        if url is None:
+            return err
+        if not page.available:
+            return page.status_text()
+        snap = get_memory_snapshot(session.config.performance)
+        if not page.is_open and snap.total_bytes and snap.available_gib < 1.0:
+            return "Less than 1 GiB of RAM is free, so I will not start a hidden browser now."
+
+        def _load() -> ExecutionResult:
+            res = page.navigate(url)
+            status = (
+                ActionStatus(res.status) if res.status in ActionStatus.__members__
+                else ActionStatus.FAILED
+            )
+            return ExecutionResult(status, "page_open", res.message, dispatched=res.ok)
+
+        return session.get_workflow()._ctrl.propose_task(
+            "page_open",
+            preview=f"Load {url} in a hidden temporary browser",
+            execute=_load,
+            side_effects=("Sends this address to the internet without your logins or cookies.",),
+        ).message
+    if sub == "find":
+        return page.find_phrase(rest).message
+    if sub == "scroll":
+        return page.scroll(rest or "down").message
+    if sub in {"back", "forward", "refresh"}:
+        return {
+            "back": page.go_back, "forward": page.go_forward, "refresh": page.refresh
+        }[sub]().message
+    if sub in {"read", "summarize"}:
+        snap_page = page.extract_text(max_chars=MAX_EXTRACT_CHARS)
+        if snap_page is None:
+            return "No page is open. Use /page open first."
+        text = "\n".join(snap_page.text_lines)
+        if sub == "read":
+            more = " (shortened)" if snap_page.truncated or len(text) > 2000 else ""
+            return f"Text of {snap_page.origin}{more}:\n{text[:2000]}"
+        return _summarize(
+            session,
+            DocumentExtract(
+                True, snap_page.origin, "html", text, None, None, len(text), snap_page.truncated
+            ),
+        )
+    return f"Unknown /page subcommand {sub!r}. See /help."
+
+
 def _route_through_automation(
     text: str,
     session: _CliSessionState,
@@ -451,11 +938,22 @@ def _route_through_automation(
     source: str = "typed",
     force_simulate: bool = False,
 ) -> tuple[bool, str, str]:
-    """Handle Phase 5 desktop intents & battery status cleanly via AutomationController.
+    """Handle stop/cancel, Phase 6 workflows, desktop intents & battery status (zero LLM).
 
     Returns (handled, display_text, spoken_text).
     """
     decision = session.assistant.router.route(text)
+    if decision.intent.value in {"stop", "cancel"}:
+        if force_simulate:
+            return False, "", ""
+        session.assistant.handle_input(text)  # Keeps the policy's emergency-stop flag in step.
+        msg = session.stop_all() if decision.intent.value == "stop" else session.cancel_all()
+        return True, msg, "Stopped." if decision.intent.value == "stop" else "Cancelled."
+
+    workflow_reply = _route_workflow(text, session, source=source, force_simulate=force_simulate)
+    if workflow_reply is not None:
+        return True, workflow_reply.text, workflow_reply.speech_text
+
     if decision.intent.value == "battery_status":
         from jarvis.automation.audio import read_battery_status
 
@@ -517,6 +1015,7 @@ def _handle_control_command(args: list[str], session: _CliSessionState) -> str:
     if sub == "on":
         return ctrl.arm()
     if sub == "off":
+        session.cancel_plan()
         return ctrl.disarm()
     if sub == "apps":
         return ctrl.list_apps_text()
@@ -654,17 +1153,16 @@ def _handle_slash_command(
     active_session = session if session is not None else _CliSessionState(config, assistant)
 
     if cmd in {"/exit", "/quit"}:
-        if active_session._automation is not None:
-            active_session._automation.forget_session()
-        active_session.disable_voice()
-        active_session.shutdown_tts()
+        active_session.close()
         return True, "Goodbye."
     if cmd == "/help":
         return False, HELP_TEXT
     if cmd == "/version":
         return False, f"{__app_name__} v{__version__}"
     if cmd == "/status":
-        return False, assistant.status_summary()
+        auto = active_session._automation
+        mode = "ON (each action needs /confirm)" if auto is not None and auto.armed else "off"
+        return False, f"{assistant.status_summary()}\nLive control now: {mode}"
     if cmd == "/doctor":
         checks = run_diagnostics(config, ai_provider=assistant.ai)
         return False, format_report_text(checks)
@@ -683,6 +1181,7 @@ def _handle_slash_command(
         assistant.forget_conversation()
         if active_session._automation is not None:
             active_session._automation.forget_session()
+        active_session.reset_phase6_session()
         if active_session._tts is not None:
             active_session._tts.forget_all()
         return (
@@ -693,19 +1192,13 @@ def _handle_slash_command(
     if cmd == "/context":
         return False, assistant.get_context_report().format_text()
     if cmd == "/stop":
-        assistant.cancel_active()
-        if active_session._pipeline is not None:
-            active_session._pipeline.cancel()
-        if active_session._automation is not None:
-            active_session._automation.disarm()
-        if active_session._tts is not None:
-            active_session._tts.stop_playback()
-        return False, "Stop signal sent; active work cancelled and live control disarmed."
+        return False, active_session.stop_all()
     if cmd == "/reset":
         assistant.reset_conversation()
         assistant.policy.reset_emergency_stop()
         if active_session._automation is not None:
             active_session._automation.forget_session()
+        active_session.reset_phase6_session()
         if active_session._tts is not None:
             active_session._tts.forget_all()
         return False, "Started a fresh session, disarmed control, and reset emergency stop."
@@ -771,14 +1264,7 @@ def _handle_slash_command(
     if cmd == "/listen":
         return False, _run_interactive_listen(active_session)
     if cmd == "/cancel":
-        assistant.cancel_active()
-        if active_session._pipeline is not None:
-            active_session._pipeline.cancel()
-        if active_session._automation is not None:
-            active_session._automation.cancel_pending()
-        if active_session._tts is not None:
-            active_session._tts.stop_playback()
-        return False, "Cancelled any pending action, voice, playback, or AI work."
+        return False, active_session.cancel_all()
     if cmd == "/control":
         return False, _handle_control_command(args, active_session)
     if cmd == "/simulate":
@@ -798,11 +1284,114 @@ def _handle_slash_command(
         if len(args) != 1 or not args[0].isdigit():
             return False, "Usage: /confirm <numeric_id>"
         res = active_session.get_automation().confirm(int(args[0]))
-        if active_session._tts is not None and active_session._tts.enabled:
-            active_session._tts.speak_text(res.speech_text)
-        return False, res.message
+        follow = active_session.get_workflow().after_confirm(res)
+        if follow is None:
+            active_session.say(res.speech_text)
+            return False, res.message
+        active_session.say(follow.speech_text)
+        return False, f"{res.message}\n{follow.text}"
     if cmd == "/tts":
         return False, _handle_tts_command(args, active_session)
+    if cmd == "/permissions":
+        auto = active_session.get_automation()
+        fs = active_session.get_file_service()
+        grants = fs.sandbox.list_grants()
+        g_txt = (
+            ", ".join(f"{g.alias}({g.scope.value})" for g in grants)
+            if grants
+            else "none (deny-by-default)"
+        )
+        return False, (
+            f"Automation : {'ARMED' if auto.armed else 'SIMULATION ONLY'}\n"
+            f"File roots : {g_txt}\n"
+            f"Timer      : {active_session.get_timer().status_text()}"
+        )
+    if cmd == "/grant":
+        from jarvis.files.sandbox import FileScope
+
+        # Parsed from the raw line so quotes and double spaces in a path survive.
+        fields = raw_cmd.strip().split(maxsplit=2)
+        path_text, _, scope_raw = fields[2].rpartition(" ") if len(fields) == 3 else ("", "", "")
+        if not path_text.strip():
+            return False, "Usage: /grant <name> <folder path> <list_only|read_content|write>"
+        try:
+            scope = FileScope(scope_raw.strip().lower())
+        except ValueError:
+            return False, "Scope must be: list_only, read_content, or write."
+        _, msg = active_session.get_file_service().sandbox.grant(
+            args[0], path_text.strip().strip('"'), scope
+        )
+        return False, msg
+    if cmd == "/revoke":
+        if len(args) != 1:
+            return False, "Usage: /revoke <alias>"
+        _, msg = active_session.get_file_service().sandbox.revoke(args[0])
+        return False, msg
+    if cmd == "/files":
+        return False, _handle_files_command(raw_cmd, active_session)
+    if cmd == "/page":
+        return False, _handle_page_command(_split_args(raw_cmd)[1:], active_session)
+    if cmd == "/plan":
+        from jarvis.planning.planner import build_deterministic_plan
+
+        sub = args[0].lower() if len(args) == 1 else ("" if args else "status")
+        wf = active_session.get_workflow()
+        if sub == "status":
+            return False, active_session.get_planner_runner().status_text()
+        if sub == "run":
+            return False, wf.run_or_resume().text
+        if sub == "cancel":
+            return False, "Plan dropped." if wf.cancel() else "No plan is waiting."
+        request = raw_cmd.strip().split(maxsplit=1)[1]
+        plan = build_deterministic_plan(request, source="typed")
+        return False, wf.start(plan, preview_only=True).text
+    if cmd == "/routines":
+        rm = active_session.get_routines()
+        rm.reload()
+        if rm.load_error:
+            return False, f"The routines file has a problem: {rm.load_error}"
+        rlist = rm.list_routines()
+        if not rlist:
+            return False, "No routines loaded."
+        return False, "\n".join(f"  - {r.routine_id}: {r.description}" for r in rlist)
+    if cmd == "/routine":
+        if len(args) < 2:
+            return False, "Usage: /routine <show|preview|run> <name>"
+        sub, key = args[0].lower(), " ".join(args[1:])
+        if sub in {"preview", "run"}:
+            plan = _routine_plan(active_session, key)
+            wf = active_session.get_workflow()
+            return False, wf.start(plan, preview_only=(sub == "preview")).text
+        if sub == "show":
+            rm = active_session.get_routines()
+            rm.reload()
+            r = rm.resolve(key)
+            if r is None:
+                return False, rm.load_error or f"Unknown routine {key!r}."
+            lines = [f"Routine '{r.routine_id}': {r.description} (hash={r.content_hash})"]
+            lines.extend(f"  {i}. {s.description}" for i, s in enumerate(r.steps, start=1))
+            return False, "\n".join(lines)
+        return False, f"Unknown /routine subcommand {sub!r}."
+    if cmd == "/timer":
+        timer = active_session.get_timer()
+        if not args or args[0].lower() == "status":
+            return False, timer.status_text()
+        if args[0].lower() == "cancel":
+            return False, timer.cancel()
+        if args[0].lower() == "start" and len(args) >= 2:
+            from jarvis.planning.intents import parse_duration
+
+            length = parse_duration(" ".join(args[1:]))
+            if length is not None:
+                return False, timer.start(seconds=length)[1]
+        return False, "Usage: /timer [start <minutes, or 10s / 5m / 1h>|status|cancel]"
+    if cmd == "/skills":
+        from jarvis.skills.registry import list_capabilities
+
+        return False, "\n".join(
+            f"  - {c.skill_id}: {'READY' if c.available else 'UNAVAILABLE'} — {c.display_name}"
+            for c in list_capabilities()
+        )
 
     return False, f"Unknown command '{cmd}'. Type /help to view available commands."
 
@@ -848,15 +1437,16 @@ def _build_parser() -> argparse.ArgumentParser:
 def _run_repl(assistant: JarvisAssistant, config: JarvisConfig) -> int:
     session = _CliSessionState(config, assistant)
     print(_build_banner(config))
+    if config.tts.enabled:
+        tts_status = session.get_tts().get_status()
+        if tts_status is None or not tts_status.ready:
+            session.get_tts().enabled = False
+            print("JARVIS: Speech is set to on, but the voice is not ready. See /tts status.")
     while True:
         try:
             user_input = input("You: ")
-        except EOFError:
-            session.disable_voice()
-            print("\nJARVIS: Goodbye.")
-            return 0
-        except KeyboardInterrupt:
-            session.disable_voice()
+        except (EOFError, KeyboardInterrupt):
+            session.close()
             print("\nJARVIS: Goodbye.")
             return 0
 
@@ -865,7 +1455,12 @@ def _run_repl(assistant: JarvisAssistant, config: JarvisConfig) -> int:
             continue
 
         if stripped.startswith("/"):
-            should_exit, message = _handle_slash_command(stripped, assistant, config, session)
+            try:
+                should_exit, message = _handle_slash_command(
+                    stripped, assistant, config, session
+                )
+            except KeyboardInterrupt:
+                should_exit, message = False, session.cancel_all()
             if message:
                 print(f"JARVIS: {message}")
             if should_exit:
@@ -878,8 +1473,7 @@ def _run_repl(assistant: JarvisAssistant, config: JarvisConfig) -> int:
         )
         if handled_auto:
             print(f"JARVIS: {disp_auto}")
-            if session._tts is not None and session._tts.enabled:
-                session._tts.speak_text(spk_auto)
+            session.say(spk_auto)
             continue
 
         streamed_any = False
@@ -961,8 +1555,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.simulate is not None:
+            sim_session = _CliSessionState(config, assistant)
+            wf_reply = _route_workflow(
+                args.simulate, sim_session, source="typed", force_simulate=True
+            )
             decision = assistant.router.route(args.simulate)
-            if args.json:
+            if wf_reply is not None:
+                payload = {
+                    "intent": "workflow", "mode": "simulation", "execution_allowed": False,
+                    "message": wf_reply.text,
+                }
+                print(json.dumps(payload, indent=2) if args.json else wf_reply.text)
+            elif args.json:
                 print(json.dumps(decision.to_dict(), indent=2))
             else:
                 if decision.message:

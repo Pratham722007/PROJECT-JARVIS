@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "jarvis-assistant"
 version = "0.1.0"
-description = "Free, local-first Windows AI desktop voice assistant foundation (Phase 1)"
+description = "Free, local-first Windows AI desktop voice assistant"
 readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "Personal / Local Development"}
@@ -21,6 +21,13 @@ voice = [
     "sounddevice>=0.4.6,<1.0.0",
     "numpy>=1.26.0,<3.0.0",
 ]
+tts = ["piper-tts>=1.9.2,<2.0.0"]
+automation = [
+    "pywinauto>=0.6.9,<0.7.0",
+    "pycaw>=20260927",
+]
+skills = ["pypdf>=7.4.2,<8.0.0"]
+browser = ["playwright>=1.66.1,<2.0.0"]
 dev = [
     "pytest>=8.0.0,<10.0.0",
     "ruff>=0.4.0",

@@ -138,3 +138,19 @@ def test_recorder_handles_stream_failure() -> None:
     res = rec.record_until_stopped()
     assert res.error is not None and "disconnected" in res.error
     assert rec.is_recording is False
+
+
+def test_pauses_around_a_short_command_do_not_make_it_silence() -> None:
+    rate = 16000
+    noise = np.random.default_rng(1).normal(0, 0.0004, rate * 8).astype(np.float32)  # ~-68 dBFS
+    t = np.arange(int(rate * 0.8)) / rate
+    spoken = noise.copy()
+    spoken[rate * 3 : rate * 3 + t.size] += (0.012 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    report = assess_audio_quality(spoken, rate)
+    assert report.rms_dbfs < -48.0  # The old whole-recording average called this silence.
+    assert report.valid and report.issue == "low_level"
+
+    clicked = noise.copy()
+    clicked[rate : rate + 640] += 0.05  # A 40 ms key click is still not speech.
+    assert assess_audio_quality(noise, rate).issue == "silence"
+    assert assess_audio_quality(clicked, rate).issue == "silence"

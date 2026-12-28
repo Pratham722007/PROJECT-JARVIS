@@ -20,6 +20,7 @@ logs/*
 .env.*
 !.env.example
 config/local.toml
+config/local_routines.toml
 *.pem
 *.key
 

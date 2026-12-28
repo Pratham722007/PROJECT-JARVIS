@@ -49,9 +49,11 @@ User (terminal CLI)
 | `jarvis.diagnostics.resources` | `psutil`-based RAM/CPU snapshots, conservative memory thresholds, `ResourceMonitor` sampler, and single-request `InferenceGuard`. |
 | `jarvis.diagnostics.health_check` | Builds the structured `[OK]/[WARNING]/[ERROR]/[UNAVAILABLE]/[DISABLED]` doctor report. |
 | `jarvis.interfaces.cli` | Lightweight terminal REPL and CLI flags (`--version`, `--doctor`, `--json`, `--ask`, `--simulate`, `--benchmark`). |
-| `jarvis.speech`, `jarvis.automation`, `jarvis.memory` | Reserved package initializers for future phases (no fake implementations). |
+| `jarvis.speech`, `jarvis.speech.tts` | Push-to-talk capture, whisper.cpp transcription and Piper speech output. |
+| `jarvis.memory` | Volatile session history and calculator state. |
+| `jarvis.automation` | The single approval gate (`AutomationController`), Windows/browser/audio adapters and `launcher`. |
+| `jarvis.planning` | Phrase parsing, fixed plan templates, step tracking and the workflow that runs approved steps. |
+| `jarvis.files`, `jarvis.browser`, `jarvis.skills`, `jarvis.routines` | Scoped files, approved sites and page session, local summaries, TOML routines. |
 
-## Future integration points
-- **Phase 2 (STT):** `jarvis.speech` will capture push-to-talk audio, run Silero VAD + `whisper.cpp`, and hand plain text to `JarvisAssistant.handle_input()`.
-- **Phase 4 (TTS):** Streamed tokens from `on_token` can feed sentence-buffered speech synthesis with immediate interruption via `cancel_active()`.
-- **Phase 5–6 (Automation):** A separate executor adapter in `jarvis.automation` will only receive decisions already validated by `CommandValidator` and permitted by `SecurityPolicy`.
+## Request order
+1. Stop and cancel words. 2. Phase 6 phrases and routine names. 3. App, tab, volume and battery commands. 4. Local utilities. 5. The local language model, for questions only. Its output can never start an action.

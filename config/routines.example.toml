@@ -1,0 +1,45 @@
+# Example declarative Phase 6.5 routines (fictional aliases only; NO personal paths!).
+# Templates NEVER grant permissions. Copy/customize locally inside config/local_routines.toml
+# (gitignored). Allowed step actions are strictly finite and validated before preview.
+
+[routines.study]
+description = "Study mode: open approved notes folder, optional learning site, and focus timer."
+aliases = ["study mode", "activate study mode"]
+
+[[routines.study.steps]]
+action = "open_folder"
+alias = "study_notes"
+description = "Open approved 'study_notes' folder in File Explorer"
+
+[[routines.study.steps]]
+action = "open_destination"
+destination = "wikipedia"
+description = "Open Wikipedia learning site (online)"
+requires_internet = true
+
+[[routines.study.steps]]
+action = "start_focus_timer"
+minutes = 25
+description = "Start 25-minute in-process focus timer"
+
+[routines.coding]
+description = "Coding mode: open PROJECT-JARVIS workspace and check available RAM."
+aliases = ["coding mode", "activate coding mode"]
+
+[[routines.coding.steps]]
+action = "open_workspace"
+alias = "jarvis_repo"
+description = "Open approved 'jarvis_repo' workspace in supported editor"
+
+[[routines.coding.steps]]
+action = "check_ram"
+description = "Display live available RAM (read-only)"
+
+[routines.entertainment]
+description = "Entertainment mode: open approved media app (no autoplay on load)."
+aliases = ["entertainment mode", "activate entertainment mode"]
+
+[[routines.entertainment.steps]]
+action = "open_application"
+app_id = "spotify"
+description = "Open Spotify (no automatic playback)"

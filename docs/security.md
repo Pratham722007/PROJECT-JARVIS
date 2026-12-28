@@ -24,8 +24,15 @@
 - **Session opt-in + single-use typed confirmation:** Live execution requires typed `/control on` for the current interactive session followed by typed `/confirm <id>` matching the exact numeric ID of the single immutable pending `ActionPlan` (`15 s` expiry, consumed under `_exec_lock`, zero blind retries). `/simulate` never dispatches even when armed.
 - **Target & identity verification:** Window operations recheck `HWND`, `PID`, and process `create_time` (preventing handle reuse); audio operations bind `endpoint_id` and abort on external volume changes; browser tab actions inspect `Tab`/`TabItem` chrome controls only (never URLs, page content, cookies, history, or CDP ports).
 - **Privacy & allowlist:** Approved apps are strictly `notepad`, `calculator`, `chrome`, `edge`, and `spotify`, resolved from fixed OS/vendor paths (`shell=False`). Window titles are read in memory only to identify `ApplicationFrameHost.exe`-hosted Calculator and never stored or logged.
-- **Explicit refusals:** Closing apps/tabs, quitting processes, deleting/modifying files, typing credentials, PowerShell/CMD execution, chained multi-action requests, and spoken `"confirm <digits>"` are refused. `show_desktop` and `reopen_closed_tab` are honestly gated `UNSUPPORTED` (simulation-only).
+- **Explicit refusals:** Closing apps/tabs, quitting processes, deleting files, typing credentials, PowerShell/CMD execution, chained requests outside the fixed Phase 6 plan templates, and spoken `"confirm <digits>"` are refused. `show_desktop` and `reopen_closed_tab` are honestly gated `UNSUPPORTED` (simulation-only).
 - **Immediate disarm:** `/control off`, `/stop`, `/forget`, `/new`, `/reset`, and `/exit` disarm live control and invalidate pending plans. `/cancel` discards the pending plan.
+
+## Phase 6 boundaries
+- **One gate:** every file change, app launch, folder or page opening is a separate `/confirm <id>` in the same controller. A failed, unverified or expired step stops the plan; finished steps are never repeated.
+- **Files:** nothing is reachable until `/grant`. Changes need the `write` scope, never overwrite and never delete. Hidden, system and credential folders are refused at every level. Grants end with the session and on `/stop`.
+- **Web:** only registered HTTPS sites can be opened, with one URL argument and no shell. After opening a page in Chrome or Edge, JARVIS reads that window's address bar once, in memory, to check the site; it is not logged or shown. `/page` uses a hidden temporary profile without your cookies or logins, blocks form posts and leaves if redirected to another site.
+- **Untrusted text:** pages and documents are data. Summaries run with no tools and cannot start an action.
+- **Routines:** each step is validated against a fixed list; the preview shows the real effect even if the file's description says otherwise.
 
 ## Future risk categories
 | Tier | Examples | Phase 1 Status |

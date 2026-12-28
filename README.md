@@ -1,12 +1,12 @@
 # Project JARVIS: free local voice assistant research
 
-Status: research and proposed design, not an implemented assistant. This README collects free-to-read references and a practical path for a Windows voice assistant that answers questions, switches apps or tabs, and carries out bounded tasks in applications.
+Status (2026-12-28): a working local assistant with typed and push-to-talk use, implemented through Phase 6. Some live desktop checks still need the owner at the keyboard; see [docs/phase_6_report.md](docs/phase_6_report.md). The research below predates the implementation and is kept for reference. It collects free-to-read references and a practical path for a Windows voice assistant that answers questions, switches apps or tabs, and carries out bounded tasks in applications.
 
 ## Goal and constraints
 
 The first version should listen on push-to-talk, transcribe speech, answer with a local language model, speak the answer, and run a small set of explicit desktop or browser actions. A movie-level JARVIS is a long-term goal, not a realistic first milestone. No paid API or subscription is required by the proposed local path.
 
-Local operation still needs a microphone, speakers, Windows, storage, RAM and compute. Models and voices must be downloaded once; web tasks need network access. Latency and accuracy depend on hardware, model size, language, noise and task. Check each model and voice license separately. Nothing has been installed or tested here.
+Local operation still needs a microphone, speakers, Windows, storage, RAM and compute. Models and voices must be downloaded once; web tasks need network access. Latency and accuracy depend on hardware, model size, language, noise and task. Check each model and voice license separately. (This paragraph describes the original research; installed components are listed in [docs/dependencies.md](docs/dependencies.md).)
 
 ## Proposed architecture
 
@@ -110,6 +110,21 @@ Microphone capture, push-to-talk audio, Whisper/Piper installation, spoken outpu
 - [docs/phase_3_5_report.md](docs/phase_3_5_report.md) — Phase 3.5 scoring integrity (`v2.0`), routing/utility fixes, RAM & readiness verdicts
 - [docs/phase_4_report.md](docs/phase_4_report.md) — Phase 4 local Piper British English TTS architecture, verification matrix & approval request
 - [docs/phase_5_report.md](docs/phase_5_report.md) — Phase 5 controlled Windows desktop automation, approval flow, support matrix & live test guide (updated for Phase 5.1 `--mode live-suite`)
+- [docs/phase_6_report.md](docs/phase_6_report.md) — Phase 6 browser registry, scoped file skills, app capabilities, multi-step plans, routines & support matrix
+- [docs/chatgpt_handoff.md](docs/chatgpt_handoff.md) — short handoff summary: work done, evidence, and open items
+
+### Phase 6 verification runner
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode offline
+.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode preflight
+.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode simulate
+.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode live-suite --dry-run
+.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode voice-loop
+.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode page-check
+.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode live-suite --confirm-timeout 30
+.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode live-suite --only L04,L05 --confirm-timeout 30
+```
+`voice-loop` feeds JARVIS's own voice to its speech recognition (no microphone). `page-check` visits Wikipedia in a hidden temporary browser. `live-suite` acts on the desktop and asks for `START` and a typed `/confirm <id>` for every step. Exit codes: `0` all passed, `1` something failed, `2` wrong options, `3` incomplete (skipped, blocked, cancelled or unverified).
 
 ### Phase 5.1 automated supervised live evaluation & targeted retry
 Run preflight, targeted subsets, or retry only unresolved IDs from a historical report without repeating passed checks (never auto-confirms; asks for `START` and typed `/confirm <id>` per mutating action; writes timestamped JSON + Markdown reports under `benchmarks/`):

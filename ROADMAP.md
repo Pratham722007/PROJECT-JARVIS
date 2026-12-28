@@ -14,7 +14,7 @@ All phases remain free (₹0), offline-first, and validated incrementally on exi
 | **Phase 4** | Local British English Piper TTS (`jarvis_gb_high`), streaming phrase segmenter, abortable playback, mic/speaker mutual exclusion, `/tts` controls, `scripts/verify_phase4.py` | **Installed & verified (silent synth + user speech-to-speech confirmed)** |
 | **Phase 5** | Narrow policy-controlled Windows app ops, pinned UIA browser tab switching, bounded Core Audio volume/mute (`pycaw`), battery readout, `/control` & `/confirm <id>` gate | **Code & offline tests complete; app launch on `/confirm` confirmed live** |
 | **Phase 5.1** | Automated supervised live evaluation framework (`scripts/verify_phase5.py --mode live-suite`, 45 checks `A01–A12`, `B01–B10`, `C01–C08`, `D01–D15`, timestamped JSON/MD reports) | **Code & offline tests complete (`201` pytest); supervised live run ready** |
-| **Phase 6** | Bounded browser automation (Playwright) and validated multi-step tasks | Planned |
+| **Phase 6** | Bounded browser destination registry & fixtures, deny-by-default scoped file skills, app capability registry & local summarizer, multi-step planner (`max 5`), declarative TOML routines, CLI controls, `scripts/verify_phase6.py` | **Code & offline tests complete; live checks `L01–L11` passed. Browser tab checks `B03–B10` still to pass** |
 | **Phase 7** | Optional wake-word detection (`openWakeWord`) and low-resource background operation | Planned |
 | **Phase 8** | Performance tuning, reliability, security hardening, and error recovery | Planned |
 | **Phase 9** | Optional lightweight GUI, personalization, optional local memory, and modular skills | Planned |

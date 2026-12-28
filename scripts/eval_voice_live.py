@@ -340,7 +340,9 @@ def _run_live_eval(
         if cmd == "q":
             break
         if cmd == "s":
-            trials.append({"code": item.code, "take": take, "skipped": True})
+            trials.append(
+                {"code": item.code, "take": take, "skipped": True, "negative": item.negative}
+            )
             continue
 
         stop_event = threading.Event()
@@ -367,7 +369,9 @@ def _run_live_eval(
 
         if rec.cancelled or rec.error:
             print(f"  [ABORTED] {rec.error or 'Cancelled'}")
-            trials.append({"code": item.code, "take": take, "cancelled": True})
+            trials.append(
+                {"code": item.code, "take": take, "cancelled": True, "negative": item.negative}
+            )
             continue
 
         quality = assess_audio_quality(
