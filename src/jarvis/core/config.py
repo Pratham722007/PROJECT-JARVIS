@@ -16,6 +16,8 @@ from jarvis.core.exceptions import ConfigError, SecurityPolicyError
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _VALID_ENVIRONMENTS = frozenset({"development", "testing", "production"})
+_VALID_SPEECH_LANGUAGES = frozenset({"auto", "en", "hi"})
+_UNSAFE_PATH_CHARS = (";", "&", "|", "`", "$", "\n", "\r")
 
 
 def find_project_root(start_path: Path | None = None) -> Path:
@@ -90,6 +92,9 @@ class PerformanceConfig:
     memory_monitor_mb: int = 5120
     memory_warning_mb: int = 4096
     memory_critical_mb: int = 2048
+    min_warm_headroom_mb: int = 512
+    audio_capture_min_available_mb: int = 256
+    speech_min_available_mb: int = 768
     maximum_parallel_requests: int = 1
     preload_model: bool = False
     max_history_messages: int = 10
@@ -97,14 +102,30 @@ class PerformanceConfig:
 
 @dataclass(frozen=True)
 class SpeechConfig:
-    """Reserved for Phase 2 (STT) and Phase 4 (TTS)."""
+    """Phase 2 push-to-talk local STT settings; synthesis reserved for Phase 4."""
 
     enabled: bool = False
     recognition_engine: str = "whisper.cpp"
     recognition_model: str = "base"
+    model_path: str = "models/whisper/ggml-base.bin"
+    engine_path: str = ""
+    language: str = "auto"
+    device: str = "default"
     synthesis_engine: str = "windows"
     voice: str = "Microsoft David Desktop"
     push_to_talk: bool = True
+    push_to_talk_key: str = "F8"
+    min_recording_ms: int = 250
+    max_recording_seconds: int = 15
+    target_sample_rate_hz: int = 16000
+    transcription_timeout_seconds: int = 30
+    review_transcript: bool = True
+    initial_prompt: str = ""
+    beam_size: int = 5
+    best_of: int = 5
+    max_context: int = 0
+    threads: int = 4
+    temperature: float = 0.0
     wake_word_enabled: bool = False
 
 
@@ -384,6 +405,27 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         memory_monitor_mb=mem_monitor,
         memory_warning_mb=mem_warning,
         memory_critical_mb=mem_critical,
+        min_warm_headroom_mb=_require_int(
+            "performance",
+            "min_warm_headroom_mb",
+            perf_raw.get("min_warm_headroom_mb", 512),
+            minimum=128,
+            maximum=8192,
+        ),
+        audio_capture_min_available_mb=_require_int(
+            "performance",
+            "audio_capture_min_available_mb",
+            perf_raw.get("audio_capture_min_available_mb", 256),
+            minimum=64,
+            maximum=4096,
+        ),
+        speech_min_available_mb=_require_int(
+            "performance",
+            "speech_min_available_mb",
+            perf_raw.get("speech_min_available_mb", 768),
+            minimum=128,
+            maximum=8192,
+        ),
         maximum_parallel_requests=_require_int(
             "performance", "maximum_parallel_requests",
             perf_raw.get("maximum_parallel_requests", 1),
@@ -398,6 +440,40 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         ),
     )
 
+    language = _require_str(
+        "speech", "language", speech_raw.get("language", "auto")
+    ).lower()
+    if language not in _VALID_SPEECH_LANGUAGES:
+        raise ConfigError(
+            f"[speech].language must be one of {sorted(_VALID_SPEECH_LANGUAGES)}, "
+            f"got {language!r}."
+        )
+
+    model_path = _require_str(
+        "speech", "model_path", speech_raw.get("model_path", "models/whisper/ggml-base.bin")
+    )
+    if any(ch in model_path for ch in _UNSAFE_PATH_CHARS):
+        raise SecurityPolicyError("[speech].model_path contains prohibited characters.")
+
+    engine_path = _require_str(
+        "speech", "engine_path", speech_raw.get("engine_path", ""), allow_empty=True
+    )
+    if engine_path and any(ch in engine_path for ch in _UNSAFE_PATH_CHARS):
+        raise SecurityPolicyError("[speech].engine_path contains prohibited characters.")
+
+    min_rec_ms = _require_int(
+        "speech", "min_recording_ms", speech_raw.get("min_recording_ms", 250),
+        minimum=50, maximum=5000,
+    )
+    max_rec_s = _require_int(
+        "speech", "max_recording_seconds", speech_raw.get("max_recording_seconds", 15),
+        minimum=1, maximum=60,
+    )
+    if min_rec_ms >= max_rec_s * 1000:
+        raise ConfigError(
+            "[speech].min_recording_ms must be smaller than max_recording_seconds * 1000."
+        )
+
     speech_cfg = SpeechConfig(
         enabled=_require_bool("speech", "enabled", speech_raw.get("enabled", False)),
         recognition_engine=_require_str(
@@ -406,11 +482,55 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         recognition_model=_require_str(
             "speech", "recognition_model", speech_raw.get("recognition_model", "base")
         ),
+        model_path=model_path,
+        engine_path=engine_path,
+        language=language,
+        device=_require_str("speech", "device", speech_raw.get("device", "default")),
         synthesis_engine=_require_str(
             "speech", "synthesis_engine", speech_raw.get("synthesis_engine", "windows")
         ),
         voice=_require_str("speech", "voice", speech_raw.get("voice", "Microsoft David Desktop")),
         push_to_talk=_require_bool("speech", "push_to_talk", speech_raw.get("push_to_talk", True)),
+        push_to_talk_key=_require_str(
+            "speech", "push_to_talk_key", speech_raw.get("push_to_talk_key", "F8")
+        ).upper(),
+        min_recording_ms=min_rec_ms,
+        max_recording_seconds=max_rec_s,
+        target_sample_rate_hz=_require_int(
+            "speech",
+            "target_sample_rate_hz",
+            speech_raw.get("target_sample_rate_hz", 16000),
+            minimum=8000,
+            maximum=48000,
+        ),
+        transcription_timeout_seconds=_require_int(
+            "speech",
+            "transcription_timeout_seconds",
+            speech_raw.get("transcription_timeout_seconds", 30),
+            minimum=5,
+            maximum=180,
+        ),
+        review_transcript=_require_bool(
+            "speech", "review_transcript", speech_raw.get("review_transcript", True)
+        ),
+        initial_prompt=_require_str(
+            "speech", "initial_prompt", speech_raw.get("initial_prompt", ""), allow_empty=True
+        ),
+        beam_size=_require_int(
+            "speech", "beam_size", speech_raw.get("beam_size", 5), minimum=1, maximum=16
+        ),
+        best_of=_require_int(
+            "speech", "best_of", speech_raw.get("best_of", 5), minimum=1, maximum=16
+        ),
+        max_context=_require_int(
+            "speech", "max_context", speech_raw.get("max_context", 0), minimum=-1, maximum=256
+        ),
+        threads=_require_int(
+            "speech", "threads", speech_raw.get("threads", 4), minimum=1, maximum=32
+        ),
+        temperature=_require_float(
+            "speech", "temperature", speech_raw.get("temperature", 0.0), minimum=0.0, maximum=1.0
+        ),
         wake_word_enabled=_require_bool(
             "speech", "wake_word_enabled", speech_raw.get("wake_word_enabled", False)
         ),

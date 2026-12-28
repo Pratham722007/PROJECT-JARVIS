@@ -102,3 +102,7 @@ Microphone capture, push-to-talk audio, Whisper/Piper installation, spoken outpu
 - [docs/dependencies.md](docs/dependencies.md) — installed packages, purposes, and licenses
 - [docs/troubleshooting.md](docs/troubleshooting.md) — common errors and fixes
 - [docs/phase_1_report.md](docs/phase_1_report.md) — full Phase 1 completion report
+- [docs/memory_policy.md](docs/memory_policy.md) — Phase 1.5 separated memory policy and safe live measurements
+- [docs/speech_recognition.md](docs/speech_recognition.md) — Phase 2 `whisper.cpp` setup, verification, and voice test script
+- [docs/phase_2_report.md](docs/phase_2_report.md) — Phase 1.5 + Phase 2 status, evidence matrix, and verified downloads
+- [docs/phase_2_5_report.md](docs/phase_2_5_report.md) — Phase 2.5 default-mic fix, Whisper profile benchmarks, routing safety & RAM audit

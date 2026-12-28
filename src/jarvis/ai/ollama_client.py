@@ -201,11 +201,14 @@ class OllamaClient(AIProvider):
         for item in raw_models:
             if not isinstance(item, dict) or not isinstance(item.get("name"), str):
                 continue
+            raw_ctx = item.get("context_length")
+            ctx_len = int(raw_ctx) if isinstance(raw_ctx, (int, float)) and raw_ctx > 0 else None
             running.append(
                 RunningModelInfo(
                     name=item["name"],
                     size_bytes=int(item.get("size") or 0),
                     size_vram_bytes=int(item.get("size_vram") or 0),
+                    context_length=ctx_len,
                     expires_at=str(item.get("expires_at") or ""),
                 )
             )

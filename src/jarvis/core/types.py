@@ -144,6 +144,7 @@ class RunningModelInfo:
     name: str
     size_bytes: int = 0
     size_vram_bytes: int = 0
+    context_length: int | None = None
     expires_at: str = ""
 
     @property
@@ -157,12 +158,13 @@ class RunningModelInfo:
 
 @dataclass(frozen=True)
 class MemorySnapshot:
-    """Point-in-time snapshot of system RAM."""
+    """Point-in-time snapshot of system RAM (internal units: exact bytes)."""
 
     total_bytes: int
     available_bytes: int
     used_percent: float
     status: MemoryStatus
+    captured_monotonic: float = 0.0
 
     @property
     def total_gib(self) -> float:
@@ -173,6 +175,10 @@ class MemorySnapshot:
         return self.available_bytes / (1024**3)
 
     @property
+    def available_gb(self) -> float:
+        return self.available_bytes / 1_000_000_000
+
+    @property
     def available_mb(self) -> float:
         return self.available_bytes / (1024**2)
 
@@ -180,7 +186,9 @@ class MemorySnapshot:
         return {
             "total_gib": round(self.total_gib, 2),
             "available_gib": round(self.available_gib, 2),
-            "available_mb": round(self.available_mb, 1),
+            "available_gb": round(self.available_gb, 2),
+            "available_mib": round(self.available_mb, 1),
+            "available_bytes": self.available_bytes,
             "used_percent": round(self.used_percent, 1),
             "status": self.status.value,
         }

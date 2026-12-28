@@ -13,6 +13,12 @@
 3. **Separation of routing and execution.** `CommandRouter` only returns `RoutingDecision` objects with `execution_allowed=False`. No module executes shell commands, PowerShell, `eval()`, `exec()`, or desktop UI actions.
 4. **Emergency stop.** Typing `stop` or `halt` triggers `SecurityPolicy.trigger_emergency_stop()`, blocking further simulated navigation until `/reset`.
 
+## Phase 2 speech security boundaries
+- **Speech transcripts are untrusted natural language.** `VoicePipeline.submit_transcript()` never forwards spoken text to the CLI slash-command dispatcher; spoken `"/exit"`, `"slash benchmark"`, `"/config"`, `"/unload"`, or shell-like phrases cannot trigger administrative commands.
+- **No global keyboard hooks:** Focused console polling only (`GetAsyncKeyState` checked solely when the JARVIS console window is foreground). No keystroke logging, no admin privileges.
+- **Subprocess safety:** `WhisperCppEngine` invokes a fixed executable path with an explicit argument list, `shell=False`, finite timeout, and deletes owned temp WAV/JSON/TXT files in `finally`.
+- **No audio retention:** Recordings stay in memory and are discarded on completion, cancel, timeout, or exit.
+
 ## Future risk categories
 | Tier | Examples | Phase 1 Status |
 | :--- | :--- | :--- |

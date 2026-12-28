@@ -6,6 +6,7 @@ returns `execution_allowed=False` and `mode="simulation"`.
 
 from __future__ import annotations
 
+import difflib
 import re
 import time
 
@@ -102,7 +103,10 @@ _STATUS_RE = re.compile(r"^(?:show\s+)?(?:system\s+)?status$")
 _STOP_RE = re.compile(r"^(?:stop|halt|emergency stop)$")
 _CANCEL_RE = re.compile(r"^(?:cancel|abort|never mind|nevermind)$")
 
-_NEXT_TAB_RE = re.compile(r"^(?:go to(?: the)?\s+)?next tab$|^switch to(?: the)? next tab$")
+_NEXT_TAB_RE = re.compile(
+    r"^(?:go to(?: the)?\s+)?next (?:browser )?tab$|^switch to(?: the)? next (?:browser )?tab$"
+)
+_NEXT_STEP_RE = re.compile(r"^(?:go to(?: the)?\s+)?next step$")
 _PREV_TAB_RE = re.compile(
     r"^(?:go to(?: the)?\s+)?previous tab$|"
     r"^go back (?:one |a )?tab$|"
@@ -117,6 +121,49 @@ _OPEN_APP_RE = re.compile(r"^(?:open|launch|start)\s+(?P<target>[a-z0-9 ]+)$")
 _FOCUS_APP_RE = re.compile(
     r"^(?:switch to|focus|bring)\s+(?P<target>[a-z0-9 ]+?)(?:\s+to\s+the\s+front)?$"
 )
+
+
+# Negated commands MUST NEVER trigger a simulated or real action.
+_NEGATION_PREFIX_RE = re.compile(
+    r"^(?:do not|don't|dont|never|please do not|please don't|stop trying to)\s+"
+)
+
+# Bare normalized command phrases for close-typo suggestions (never rewrites "step").
+_SUGGESTION_CANDIDATES: dict[str, str] = {
+    "next tab": "next tab please",
+    "next browser tab": "next browser tab",
+    "previous tab": "previous tab",
+    "go back one tab": "go back one tab",
+    "open notepad": "open notepad",
+    "open calculator": "open calculator",
+    "open chrome": "open chrome",
+    "switch to chrome": "switch to chrome",
+    "switch to notepad": "switch to notepad",
+    "switch to calculator": "switch to calculator",
+}
+
+
+def suggest_command_candidate(raw_text: str) -> str | None:
+    """Return a careful confirmation-only suggestion for close typos (e.g. 'next tap please').
+
+    Strictly refuses to rewrite 'step' into 'tab' or suggest on questions/negations.
+    """
+    normalized = _normalize_text(raw_text.rstrip("?"))
+    if not normalized or _NEGATION_PREFIX_RE.match(normalized):
+        return None
+    if _QUESTION_PREFIX_RE.match(normalized) or raw_text.strip().endswith("?"):
+        return None
+    # Never treat "step" as a typo for "tab"!
+    if re.search(r"\bstep\b", normalized):
+        return None
+    if normalized in _SUGGESTION_CANDIDATES:
+        return None
+    matches = difflib.get_close_matches(
+        normalized, tuple(_SUGGESTION_CANDIDATES.keys()), n=1, cutoff=0.84
+    )
+    if not matches:
+        return None
+    return _SUGGESTION_CANDIDATES[matches[0]]
 
 
 def _normalize_text(text: str) -> str:
@@ -204,6 +251,15 @@ class CommandRouter:
             if is_explicit_question:
                 return self._finish(start, CommandIntent.QUESTION, mode="chat")
 
+        # 1b. Negated commands (e.g. "Do not switch tabs") never trigger actions.
+        if _NEGATION_PREFIX_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.CANCEL,
+                mode="control",
+                message="Understood — no action simulated.",
+            )
+
         # 2. Safety refusals for destructive, sensitive, or arbitrary-execution requests.
         for pattern, reason in _REFUSAL_PATTERNS:
             if pattern.search(normalized):
@@ -267,6 +323,18 @@ class CommandRouter:
                 CommandIntent.CLARIFICATION,
                 mode="clarification",
                 message="Please clarify which specific application or action you mean.",
+            )
+
+        # 4b. Preserve "next step please" — NEVER convert to "next tab"!
+        if _NEXT_STEP_RE.match(normalized):
+            return self._finish(
+                start,
+                CommandIntent.CLARIFICATION,
+                mode="clarification",
+                message=(
+                    "Did you mean the next step in instructions, a browser tab, "
+                    "or something else?"
+                ),
             )
 
         # 5. Bounded tab and previous-application navigation (simulation only).

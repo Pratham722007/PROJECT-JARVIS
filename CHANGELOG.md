@@ -2,6 +2,35 @@
 
 All notable changes to PROJECT JARVIS will be documented in this file.
 
+## [0.2.5-dev] - 2026-12-27 (Phase 2.5 Mic Fix, Safety & RAM Audit)
+
+### Fixed
+- Fixed `device = "default"` failing on Windows when `sounddevice.default.device` returns `_InputOutputPair` (not `list`/`tuple`). Resolver now prefers `sd.query_devices(kind="input")`, supports index `0`, surfaces host API names, rejects ambiguous substring matches, and validates capture format via `sd.check_input_settings()`.
+
+### Added
+- `AudioQualityReport` diagnostics: `dc_offset`, `leading_silence_ms`, `trailing_silence_ms`.
+- Validated `[speech]` Whisper options (`initial_prompt`, `beam_size`, `best_of`, `max_context = 0`, `threads`, `temperature`).
+- Router negation guard (`"Do not switch tabs"` → `CANCEL`), `"next browser tab"` support, explicit `"next step please"` clarification guard, and confirmation-only `suggest_command_candidate()` (never rewrites `"step"` to `"tab"`).
+- Guided local live evaluation harness (`scripts/eval_voice_live.py`) and independent RAM/process benchmark (`scripts/benchmark_memory_phase25.py`).
+- 6 new regression tests (126 total offline tests passing).
+- Phase 2.5 report (`docs/phase_2_5_report.md`).
+
+## [0.2.0-dev] - 2026-12-27 (Phase 1.5 + Phase 2 Offline Foundation)
+
+### Added
+- **Phase 1.5 separated memory policy** (`jarvis.diagnostics.resources`): exact-byte comparisons (`GiB`/`GB`/`MiB`), independent `can_run_lightweight()`, `can_capture_audio()` (`256 MiB`), `can_load_speech_engine()` (`768 MiB`), warm context-compatibility checks via `/api/ps` `context_length`, warm headroom reserve (`512 MiB`), fail-closed `UNKNOWN` memory handling, and stale-snapshot re-reads.
+- **Duplicate CLI warning fix** in `JarvisAssistant._ask_ai()`.
+- **Phase 2 modular speech subsystem** (`src/jarvis/speech/`): lazy-loaded `microphone.py`, `audio_processor.py` (anti-aliased 16 kHz resampling, quality checks, private temp WAV cleanup), `recorder.py`, `transcriber.py`, `whisper_engine.py` (`shell=False`), `push_to_talk.py`, and `pipeline.py` (explicit state machine + untrusted-transcript security gate).
+- **CLI voice controls** (`/voice`, `/text`, `/listen`, `/mic`, `/mic-test`, `/language`, `/speech-status`, `/speech-benchmark`, `/cancel`) with text mode preserved as default.
+- **Helper scripts**: `scripts/check_microphone.py`, `scripts/benchmark_speech.py`, `scripts/benchmark_memory_phase15.py`.
+- **Optional voice dependencies**: `sounddevice 0.5.6`, `numpy 2.5.5` (with `cffi`, `pycparser`).
+- **Docs**: `docs/memory_policy.md`, `docs/speech_recognition.md`, `docs/phase_2_report.md`.
+- **Ignore rule**: `tools/whisper/` added to `.gitignore`.
+
+### Pending Approval
+- Downloading `whisper.cpp` (`b5907`, `whisper-bin-x64.zip`, `8.74 MiB`) and `ggml-base.bin` (`141.10 MiB`).
+- User-initiated live microphone capture and 20-trial voice accuracy test.
+
 ## [0.1.0] - 2026-12-27 (Phase 1 Foundation)
 
 ### Added

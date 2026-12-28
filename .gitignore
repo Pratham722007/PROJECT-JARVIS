@@ -45,8 +45,14 @@ data/*
 benchmarks/*
 !benchmarks/.gitkeep
 
-# Large model, audio, and local database files
+# Large model, audio, local binaries, archives, and database files
 models/
+tools/whisper/
+*.exe
+*.dll
+*.zip
+*.tar.gz
+*.7z
 *.gguf
 *.onnx
 *.bin
@@ -82,3 +88,5 @@ ehthumbs.db
 *.bak
 *.orig
 *.pid
+jarvis_utt_*
+jarvis_wout_*

@@ -77,13 +77,25 @@ class JarvisAssistant:
         if len(self._history) > limit:
             self._history = self._history[-limit:]
 
-    def _is_model_loaded_safe(self) -> bool:
+    def _loaded_model_state(self) -> tuple[bool, bool]:
+        """Return (model_loaded, context_compatible). Uncertain state is treated as cold."""
         try:
             running = self.ai.list_running_models()
             target = self.config.ollama.model.lower()
-            return any(r.name.lower() == target for r in running)
+            match = next((r for r in running if r.name.lower() == target), None)
+            if match is None:
+                return False, False
+            # If Ollama reports context_length, verify compatibility so we don't misclassify
+            # a context-mismatch reload as a warm request.
+            if match.context_length is None:
+                return True, True
+            return True, match.context_length == self.config.ollama.context_length
         except OllamaError:
-            return False
+            return False, False
+
+    def _is_model_loaded_safe(self) -> bool:
+        loaded, _ = self._loaded_model_state()
+        return loaded
 
     def status_summary(self) -> str:
         """Return a concise live summary of local AI availability and RAM."""
@@ -228,12 +240,16 @@ class JarvisAssistant:
                 error="ollama_error",
             )
 
-        already_loaded = self._is_model_loaded_safe()
+        already_loaded, context_compatible = self._loaded_model_state()
         warning_msg: str | None = None
         try:
-            warning_msg = self.guard.acquire(model_already_loaded=already_loaded)
+            warning_msg = self.guard.acquire(
+                model_already_loaded=already_loaded,
+                context_compatible=context_compatible,
+            )
         except (InsufficientMemoryError, ConcurrencyLimitError) as exc:
-            logger.warning("Blocked local AI call: %s", exc)
+            # Log at INFO so stderr console handler doesn't duplicate the reply printed by CLI.
+            logger.info("Blocked local AI call: %s", exc)
             return AssistantReply(
                 text=str(exc),
                 source="policy",
@@ -243,7 +259,7 @@ class JarvisAssistant:
             )
 
         if warning_msg:
-            logger.warning(warning_msg)
+            logger.info(warning_msg)
 
         self._cancel_event.clear()
         messages = build_chat_messages(

@@ -1,9 +1,15 @@
-"""RAM, CPU, disk monitoring and conservative local inference guards."""
+"""RAM, CPU, disk monitoring and separated Phase 1.5 resource policies.
+
+Internal comparisons use exact bytes (1 MiB = 1,048,576 bytes; 1 GiB = 1,073,741,824 bytes).
+Config keys ending in `*_mb` are binary MiB for backward compatibility with Phase 1.
+"""
 
 from __future__ import annotations
 
 import shutil
 import threading
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +22,40 @@ try:
 except ImportError:  # pragma: no cover - fallback if psutil is unavailable
     psutil = None  # type: ignore[assignment]
 
+BYTES_PER_MIB = 1024 * 1024
+BYTES_PER_GIB = 1024**3
+DEFAULT_MAX_SNAPSHOT_AGE_S = 5.0
+
+
+@dataclass(frozen=True)
+class MemoryDecision:
+    """Typed decision returned by the separated Phase 1.5 resource policy."""
+
+    allowed: bool
+    action: str
+    reason: str
+    available_bytes: int
+    threshold_bytes: int
+    status: MemoryStatus
+    is_warm_compatible: bool = False
+
+
+def classify_memory_bytes(
+    available_bytes: int,
+    *,
+    monitor_bytes: int = 5120 * BYTES_PER_MIB,
+    warning_bytes: int = 4096 * BYTES_PER_MIB,
+    critical_bytes: int = 2048 * BYTES_PER_MIB,
+) -> MemoryStatus:
+    """Classify available RAM using exact byte comparisons."""
+    if available_bytes < critical_bytes:
+        return MemoryStatus.CRITICAL
+    if available_bytes < warning_bytes:
+        return MemoryStatus.WARNING
+    if available_bytes < monitor_bytes:
+        return MemoryStatus.MONITOR
+    return MemoryStatus.NORMAL
+
 
 def classify_memory(
     available_mb: float,
@@ -24,48 +64,44 @@ def classify_memory(
     warning_mb: int = 4096,
     critical_mb: int = 2048,
 ) -> MemoryStatus:
-    """Classify available RAM using conservative Phase 1 thresholds.
-
-    > 5 GiB   -> NORMAL
-    4-5 GiB   -> MONITOR
-    2-<4 GiB  -> WARNING (avoid automatic cold loading)
-    < 2 GiB   -> CRITICAL (do not initiate a new model load)
-    """
-    if available_mb < critical_mb:
-        return MemoryStatus.CRITICAL
-    if available_mb < warning_mb:
-        return MemoryStatus.WARNING
-    if available_mb < monitor_mb:
-        return MemoryStatus.MONITOR
-    return MemoryStatus.NORMAL
+    """Backward-compatible MiB wrapper around `classify_memory_bytes`."""
+    return classify_memory_bytes(
+        int(available_mb * BYTES_PER_MIB),
+        monitor_bytes=monitor_mb * BYTES_PER_MIB,
+        warning_bytes=warning_mb * BYTES_PER_MIB,
+        critical_bytes=critical_mb * BYTES_PER_MIB,
+    )
 
 
 def get_memory_snapshot(
     performance_config: PerformanceConfig | None = None,
 ) -> MemorySnapshot:
-    """Read current system RAM usage via psutil."""
+    """Read current system RAM usage via psutil with monotonic timestamp."""
     cfg = performance_config or PerformanceConfig()
+    now = time.monotonic()
     if psutil is None:
         return MemorySnapshot(
             total_bytes=0,
             available_bytes=0,
             used_percent=0.0,
             status=MemoryStatus.UNKNOWN,
+            captured_monotonic=now,
         )
 
     vm = psutil.virtual_memory()
-    available_mb = vm.available / (1024**2)
-    status = classify_memory(
-        available_mb,
-        monitor_mb=cfg.memory_monitor_mb,
-        warning_mb=cfg.memory_warning_mb,
-        critical_mb=cfg.memory_critical_mb,
+    available_bytes = int(vm.available)
+    status = classify_memory_bytes(
+        available_bytes,
+        monitor_bytes=cfg.memory_monitor_mb * BYTES_PER_MIB,
+        warning_bytes=cfg.memory_warning_mb * BYTES_PER_MIB,
+        critical_bytes=cfg.memory_critical_mb * BYTES_PER_MIB,
     )
     return MemorySnapshot(
         total_bytes=int(vm.total),
-        available_bytes=int(vm.available),
+        available_bytes=available_bytes,
         used_percent=float(vm.percent),
         status=status,
+        captured_monotonic=now,
     )
 
 
@@ -84,60 +120,274 @@ def get_disk_usage(path: Path) -> dict[str, float]:
     target = path if path.exists() else path.anchor or Path.cwd()
     usage = shutil.disk_usage(target)
     return {
-        "total_gib": round(usage.total / (1024**3), 2),
-        "used_gib": round(usage.used / (1024**3), 2),
-        "free_gib": round(usage.free / (1024**3), 2),
+        "total_gib": round(usage.total / BYTES_PER_GIB, 2),
+        "used_gib": round(usage.used / BYTES_PER_GIB, 2),
+        "free_gib": round(usage.free / BYTES_PER_GIB, 2),
     }
+
+
+def can_run_lightweight() -> MemoryDecision:
+    """CLI startup, help, status, and deterministic routing need no LLM."""
+    return MemoryDecision(
+        allowed=True,
+        action="lightweight_command",
+        reason="Lightweight operations require no LLM or speech model.",
+        available_bytes=0,
+        threshold_bytes=0,
+        status=MemoryStatus.NORMAL,
+    )
+
+
+def can_capture_audio(
+    snapshot: MemorySnapshot | None = None,
+    *,
+    performance_config: PerformanceConfig | None = None,
+) -> MemoryDecision:
+    """Check independent RAM headroom for bounded mono audio capture."""
+    cfg = performance_config or PerformanceConfig()
+    snap = snapshot if snapshot is not None else get_memory_snapshot(cfg)
+    threshold_bytes = cfg.audio_capture_min_available_mb * BYTES_PER_MIB
+
+    if not cfg.monitor_resources:
+        return MemoryDecision(
+            allowed=True,
+            action="audio_capture",
+            reason="Resource monitoring disabled.",
+            available_bytes=snap.available_bytes,
+            threshold_bytes=threshold_bytes,
+            status=snap.status,
+        )
+    if snap.status == MemoryStatus.UNKNOWN:
+        return MemoryDecision(
+            allowed=False,
+            action="audio_capture",
+            reason="Cannot verify available RAM for audio capture (psutil unavailable).",
+            available_bytes=0,
+            threshold_bytes=threshold_bytes,
+            status=snap.status,
+        )
+    if snap.available_bytes < threshold_bytes:
+        return MemoryDecision(
+            allowed=False,
+            action="audio_capture",
+            reason=(
+                f"Low RAM ({snap.available_gib:.2f} GiB free < "
+                f"{threshold_bytes / BYTES_PER_MIB:.0f} MiB audio reserve). "
+                "Typed commands and simulation still work."
+            ),
+            available_bytes=snap.available_bytes,
+            threshold_bytes=threshold_bytes,
+            status=snap.status,
+        )
+    return MemoryDecision(
+        allowed=True,
+        action="audio_capture",
+        reason="Sufficient RAM for bounded audio capture.",
+        available_bytes=snap.available_bytes,
+        threshold_bytes=threshold_bytes,
+        status=snap.status,
+    )
+
+
+def can_load_speech_engine(
+    snapshot: MemorySnapshot | None = None,
+    *,
+    performance_config: PerformanceConfig | None = None,
+) -> MemoryDecision:
+    """Independent RAM check for whisper.cpp Base (separate from 4.00 GiB LLM guard)."""
+    cfg = performance_config or PerformanceConfig()
+    snap = snapshot if snapshot is not None else get_memory_snapshot(cfg)
+    threshold_bytes = cfg.speech_min_available_mb * BYTES_PER_MIB
+
+    if not cfg.monitor_resources:
+        return MemoryDecision(
+            allowed=True,
+            action="speech_transcription",
+            reason="Resource monitoring disabled.",
+            available_bytes=snap.available_bytes,
+            threshold_bytes=threshold_bytes,
+            status=snap.status,
+        )
+    if snap.status == MemoryStatus.UNKNOWN:
+        return MemoryDecision(
+            allowed=False,
+            action="speech_transcription",
+            reason="Cannot verify available RAM for speech transcription (psutil unavailable).",
+            available_bytes=0,
+            threshold_bytes=threshold_bytes,
+            status=snap.status,
+        )
+    if snap.available_bytes < threshold_bytes:
+        return MemoryDecision(
+            allowed=False,
+            action="speech_transcription",
+            reason=(
+                f"Low RAM ({snap.available_gib:.2f} GiB free < "
+                f"{threshold_bytes / BYTES_PER_MIB:.0f} MiB speech threshold). "
+                "Speech transcription skipped; typed input and simulation still work."
+            ),
+            available_bytes=snap.available_bytes,
+            threshold_bytes=threshold_bytes,
+            status=snap.status,
+        )
+    return MemoryDecision(
+        allowed=True,
+        action="speech_transcription",
+        reason="Sufficient RAM for local speech transcription.",
+        available_bytes=snap.available_bytes,
+        threshold_bytes=threshold_bytes,
+        status=snap.status,
+    )
+
+
+def evaluate_llm_policy(
+    snapshot: MemorySnapshot,
+    *,
+    model_already_loaded: bool,
+    context_compatible: bool = True,
+    performance_config: PerformanceConfig | None = None,
+) -> MemoryDecision:
+    """Phase 1.5 separated LLM load policy using exact byte comparisons.
+
+    - Warm compatible model (loaded AND same context): requires `min_warm_headroom_mb`.
+    - Uncertain load or context mismatch: treated as COLD.
+    - Cold load: preserves default 4.00 GiB (4096 MiB) guard until approved otherwise.
+    - UNKNOWN availability: fails closed for cold loads.
+    """
+    cfg = performance_config or PerformanceConfig()
+    cold_threshold_bytes = cfg.memory_warning_mb * BYTES_PER_MIB
+    critical_bytes = cfg.memory_critical_mb * BYTES_PER_MIB
+    warm_headroom_bytes = cfg.min_warm_headroom_mb * BYTES_PER_MIB
+    is_warm = bool(model_already_loaded and context_compatible)
+
+    if not cfg.monitor_resources:
+        return MemoryDecision(
+            allowed=True,
+            action="llm_inference",
+            reason="",
+            available_bytes=snapshot.available_bytes,
+            threshold_bytes=warm_headroom_bytes if is_warm else cold_threshold_bytes,
+            status=snapshot.status,
+            is_warm_compatible=is_warm,
+        )
+
+    if snapshot.status == MemoryStatus.UNKNOWN:
+        return MemoryDecision(
+            allowed=False,
+            action="llm_cold_load" if not is_warm else "llm_warm_request",
+            reason=(
+                "Cannot verify available RAM (psutil unavailable). Refusing LLM load to protect "
+                "system responsiveness; deterministic commands and diagnostics still work."
+            ),
+            available_bytes=0,
+            threshold_bytes=warm_headroom_bytes if is_warm else cold_threshold_bytes,
+            status=snapshot.status,
+            is_warm_compatible=False,
+        )
+
+    if is_warm:
+        if snapshot.available_bytes < warm_headroom_bytes:
+            return MemoryDecision(
+                allowed=False,
+                action="llm_warm_request",
+                reason=(
+                    f"Low RAM ({snapshot.available_gib:.2f} GiB free < "
+                    f"{warm_headroom_bytes / BYTES_PER_MIB:.0f} MiB warm headroom reserve). "
+                    "Pausing generation to protect Windows responsiveness. "
+                    "Deterministic commands still work."
+                ),
+                available_bytes=snapshot.available_bytes,
+                threshold_bytes=warm_headroom_bytes,
+                status=snapshot.status,
+                is_warm_compatible=True,
+            )
+        warning = (
+            f"Monitoring RAM ({snapshot.available_gib:.2f} GiB free) for warm model request."
+            if snapshot.available_bytes < critical_bytes
+            else ""
+        )
+        return MemoryDecision(
+            allowed=True,
+            action="llm_warm_request",
+            reason=warning,
+            available_bytes=snapshot.available_bytes,
+            threshold_bytes=warm_headroom_bytes,
+            status=snapshot.status,
+            is_warm_compatible=True,
+        )
+
+    # Cold load (including uncertain load or context mismatch).
+    mismatch_note = (
+        " Context setting differs from loaded model (would trigger reload)."
+        if model_already_loaded and not context_compatible
+        else ""
+    )
+    if snapshot.available_bytes < critical_bytes:
+        return MemoryDecision(
+            allowed=False,
+            action="llm_cold_load",
+            reason=(
+                f"Refusing cold model load: {snapshot.available_gib:.2f} GiB free "
+                f"(< {critical_bytes / BYTES_PER_GIB:.2f} GiB critical threshold)."
+                f"{mismatch_note} Close apps and retry; deterministic commands still work."
+            ),
+            available_bytes=snapshot.available_bytes,
+            threshold_bytes=cold_threshold_bytes,
+            status=snapshot.status,
+            is_warm_compatible=False,
+        )
+    if snapshot.available_bytes < cold_threshold_bytes:
+        return MemoryDecision(
+            allowed=False,
+            action="llm_cold_load",
+            reason=(
+                f"Only {snapshot.available_gib:.2f} GiB RAM available "
+                f"(cold-load threshold: {cold_threshold_bytes / BYTES_PER_GIB:.2f} GiB / "
+                f"{cold_threshold_bytes / 1_000_000_000:.2f} GB).{mismatch_note} "
+                "Cold model loading paused to prevent heavy paging; "
+                "deterministic commands and simulation still work."
+            ),
+            available_bytes=snapshot.available_bytes,
+            threshold_bytes=cold_threshold_bytes,
+            status=snapshot.status,
+            is_warm_compatible=False,
+        )
+    if snapshot.available_bytes < cfg.memory_monitor_mb * BYTES_PER_MIB:
+        return MemoryDecision(
+            allowed=True,
+            action="llm_cold_load",
+            reason=f"Monitoring RAM: {snapshot.available_gib:.2f} GiB free before cold model load.",
+            available_bytes=snapshot.available_bytes,
+            threshold_bytes=cold_threshold_bytes,
+            status=snapshot.status,
+            is_warm_compatible=False,
+        )
+    return MemoryDecision(
+        allowed=True,
+        action="llm_cold_load",
+        reason="",
+        available_bytes=snapshot.available_bytes,
+        threshold_bytes=cold_threshold_bytes,
+        status=snapshot.status,
+        is_warm_compatible=False,
+    )
 
 
 def evaluate_model_load_safety(
     snapshot: MemorySnapshot,
     *,
     model_already_loaded: bool,
+    context_compatible: bool = True,
     performance_config: PerformanceConfig | None = None,
 ) -> tuple[bool, str | None]:
-    """Decide whether initiating a model inference call is safe given available RAM.
-
-    Returns (allowed, warning_or_reason_message).
-    """
-    cfg = performance_config or PerformanceConfig()
-    if not cfg.monitor_resources:
-        return True, None
-
-    if snapshot.status == MemoryStatus.UNKNOWN:
-        return True, "Memory monitoring unavailable (psutil missing); proceed with caution."
-
-    if model_already_loaded:
-        if snapshot.status == MemoryStatus.CRITICAL:
-            return (
-                True,
-                f"Low available RAM ({snapshot.available_gib:.2f} GiB), but model is already "
-                "loaded. Consider closing other apps or running /unload when finished.",
-            )
-        return True, None
-
-    # Cold load path: enforce strict conservative guards.
-    if snapshot.status == MemoryStatus.CRITICAL:
-        return (
-            False,
-            f"Refusing cold model load: only {snapshot.available_gib:.2f} GiB RAM available "
-            f"(critical threshold: {cfg.memory_critical_mb / 1024:.2f} GiB). "
-            "Close some applications and try again. Simulated commands and diagnostics still work.",
-        )
-    if snapshot.status == MemoryStatus.WARNING:
-        return (
-            False,
-            f"Warning: only {snapshot.available_gib:.2f} GiB RAM available "
-            f"(warning threshold: {cfg.memory_warning_mb / 1024:.2f} GiB). "
-            "Automatic cold model loading is paused to prevent heavy paging. "
-            "Free up RAM above 4 GiB or use deterministic commands.",
-        )
-    if snapshot.status == MemoryStatus.MONITOR:
-        return (
-            True,
-            f"Monitoring RAM: {snapshot.available_gib:.2f} GiB available before model load.",
-        )
-    return True, None
+    """Backward-compatible tuple helper delegating to `evaluate_llm_policy`."""
+    decision = evaluate_llm_policy(
+        snapshot,
+        model_already_loaded=model_already_loaded,
+        context_compatible=context_compatible,
+        performance_config=performance_config,
+    )
+    return decision.allowed, decision.reason or None
 
 
 class ResourceMonitor:
@@ -147,7 +397,7 @@ class ResourceMonitor:
         self,
         performance_config: PerformanceConfig | None = None,
         *,
-        sample_interval_s: float = 0.25,
+        sample_interval_s: float = 0.2,
     ) -> None:
         self.performance_config = performance_config or PerformanceConfig()
         self.sample_interval_s = sample_interval_s
@@ -189,11 +439,13 @@ class ResourceMonitor:
     def summary(self) -> dict[str, Any]:
         return {
             "samples": self.samples,
+            "sample_interval_s": self.sample_interval_s,
             "min_available_gib": (
-                round(self.min_available_bytes / (1024**3), 2)
+                round(self.min_available_bytes / BYTES_PER_GIB, 2)
                 if self.min_available_bytes is not None
                 else None
             ),
+            "min_available_bytes": self.min_available_bytes,
             "max_cpu_percent": (
                 round(self.max_cpu_percent, 1) if self.max_cpu_percent is not None else None
             ),
@@ -201,7 +453,7 @@ class ResourceMonitor:
 
 
 class InferenceGuard:
-    """Prevents concurrent local LLM requests and enforces the Phase 1 memory guard."""
+    """Prevents concurrent local LLM requests and enforces the Phase 1.5 memory policy."""
 
     def __init__(self, performance_config: PerformanceConfig | None = None) -> None:
         self.performance_config = performance_config or PerformanceConfig()
@@ -213,7 +465,9 @@ class InferenceGuard:
         self,
         *,
         model_already_loaded: bool,
+        context_compatible: bool = True,
         snapshot: MemorySnapshot | None = None,
+        max_snapshot_age_s: float = DEFAULT_MAX_SNAPSHOT_AGE_S,
     ) -> str | None:
         acquired = self._semaphore.acquire(blocking=False)
         if not acquired:
@@ -221,16 +475,28 @@ class InferenceGuard:
                 "Another local AI request is already running. Wait for it to finish or cancel it."
             )
 
-        effective_snapshot = snapshot or get_memory_snapshot(self.performance_config)
-        allowed, message = evaluate_model_load_safety(
+        effective_snapshot = snapshot
+        if effective_snapshot is None:
+            effective_snapshot = get_memory_snapshot(self.performance_config)
+        elif (
+            effective_snapshot.captured_monotonic > 0
+            and (time.monotonic() - effective_snapshot.captured_monotonic) > max_snapshot_age_s
+        ):
+            # Re-read stale memory snapshots right before expensive model work.
+            effective_snapshot = get_memory_snapshot(self.performance_config)
+
+        decision = evaluate_llm_policy(
             effective_snapshot,
             model_already_loaded=model_already_loaded,
+            context_compatible=context_compatible,
             performance_config=self.performance_config,
         )
-        if not allowed:
+        if not decision.allowed:
             self._semaphore.release()
-            raise InsufficientMemoryError(message or "Insufficient available RAM for model load.")
-        return message
+            raise InsufficientMemoryError(
+                decision.reason or "Insufficient available RAM for model load."
+            )
+        return decision.reason or None
 
     def release(self) -> None:
         try:

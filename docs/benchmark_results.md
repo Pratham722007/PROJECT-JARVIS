@@ -34,17 +34,37 @@ Recorded on 2026-12-27 using `.\.venv\Scripts\python.exe scripts\benchmark.py --
 
 Compared to the historical average of **4.62 seconds** for LLM-based command interpretation, deterministic routing handles frequent commands ~73,000× faster with zero RAM pressure and 100% accuracy on the tested set.
 
-### Live Ollama Model Benchmark (blocked by safety guard)
+### Live Ollama Model Benchmark — Initial Run (`benchmark_20261227T111053Z.json`)
 | Field | Result |
 | :--- | :--- |
-| Ollama server | Reachable (`0.40.26`, `http://127.0.0.1:11434`) |
-| Model installed | `qwen3.5:4b` (3.10 GiB, `Q4_K_M`) — confirmed installed, **not loaded** |
 | Available RAM at run time | **1.22 GiB / 15.69 GiB (`CRITICAL`)** |
-| Live inference status | **`blocked_low_memory`** (intentionally skipped to prevent heavy paging) |
+| Live inference status | **`blocked_low_memory`** (safety guard worked as designed) |
 
-### How to run the live AI benchmark once RAM > 4 GiB
-Close memory-heavy background apps until `--doctor` shows more than 4.0 GiB free RAM, then run:
+### Live Ollama Model Benchmark — Verified Warm Run (`benchmark_20261227T112951Z.json`)
+Recorded on 2026-12-27 after background apps were closed and `qwen3.5:4b` was loaded in Ollama (`0.40.26`, CPU-only, `num_ctx=2048`, `temperature=0.0`, `max_tokens=64`, `thinking=false`, streaming enabled).
+
+| Metric | Verified Result |
+| :--- | :--- |
+| Status / errors | **`completed`**, **0 errors** |
+| Questions matched (keyword) | **5/5 (100.0%)** |
+| Generation speed | **8.42–10.47 tokens/s** |
+| Prompt eval duration (116–137 tokens) | **2.41–2.94 s** |
+| Time to first token (wall) | **2.44–13.38 s** *(median: 2.54 s)* |
+| Ollama-reported model memory | **2.87 GiB** (`vram: 0.0 GiB`, backend: `cpu`) |
+| Available RAM before / min / after | **2.42 / 2.23 / 2.36 GiB** (181 samples) |
+| Peak CPU utilization | **99.5%** |
+
+| Question | Wall (s) | TTFT (s) | Prompt Eval (s) | Gen Tokens | tok/s | Match |
+| :--- | ---: | ---: | ---: | ---: | ---: | :---: |
+| What is the capital of Japan? | 7.01 | 6.25 | 2.46 | 8 | 10.47 | Yes |
+| What is 17 multiplied by 23? | 4.20 | 2.54 | 2.51 | 17 | 10.28 | Yes |
+| Why does ice float on water? | 8.58 | 2.52 | 2.49 | 59 | 9.74 | Yes |
+| Explain artificial intelligence in simple words. | 10.03 | 2.44 | 2.41 | 64 | 8.42 | Yes |
+| Summarize meeting reschedule (1 sentence) | 16.03 | 13.38 | 2.94 | 26 | 9.82 | Yes |
+
+*Note: On Q1 and Q5, wall TTFT exceeded Ollama's internal `prompt_eval_duration_s` due to background CPU contention.*
+
+### Re-running later
 ```powershell
 .\.venv\Scripts\python.exe scripts\benchmark.py --live
 ```
-No fabricated results are recorded for the skipped live run.

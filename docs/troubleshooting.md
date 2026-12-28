@@ -30,4 +30,11 @@ Reinstall the editable package inside `.venv`:
 Phase 1 enforces loopback-only endpoints and simulation-only mode. Check `config/local.toml` or any `JARVIS_*` environment variables for `enabled = true`, `allow_shell = true`, `allow_cloud_inference = true`, or non-loopback URLs.
 
 ## 6. Slow first AI response
-Loading `qwen3.5:4b` from disk on CPU takes roughly ~11 seconds on a cold start; warm follow-up responses are faster (~1.0–1.5s to first token). JARVIS keeps `preload_model = false` so starting the CLI stays instant and light on RAM.
+Loading `qwen3.5:4b` from disk on CPU takes roughly ~8–11 seconds on a cold start; warm follow-up responses are faster (~0.3–2.5s to first token). JARVIS keeps `preload_model = false` so starting the CLI stays instant and light on RAM.
+
+## 7. "No default Windows input device is configured" (fixed in Phase 2.5)
+In `sounddevice 0.5.6`, `sd.default.device` returns `_InputOutputPair`, which is not a `list` or `tuple`. Phase 2.5 fixed `src/jarvis/speech/microphone.py` to prefer `sd.query_devices(kind="input")` and safely index any pair object. Keep `device = "default"` in `config/default.toml`.
+
+## 8. Whisper confuses "tab" vs "step" or feels slow
+- Switch to English mode for short English commands: `/language en` (~1.5 s faster than `/language auto`).
+- If `Next tab please` is misheard as `Next step please`, JARVIS intentionally does **not** rewrite `step` to `tab`. Use transcript review (edit/cancel) or try saying **"Next browser tab"**.

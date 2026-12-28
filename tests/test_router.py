@@ -116,3 +116,18 @@ def test_unapproved_app_is_refused(router: CommandRouter) -> None:
     decision = router.route("Open Registry Editor")
     assert decision.intent == CommandIntent.REFUSED
     assert decision.execution_allowed is False
+
+
+def test_phase25_next_step_negation_browser_tab_and_suggestion() -> None:
+    from jarvis.commands.router import suggest_command_candidate
+
+    router = CommandRouter()
+    assert router.route("Next browser tab").intent == CommandIntent.NEXT_TAB
+    assert router.route("Open note pad").target == "notepad"
+    assert router.route("Do not switch tabs").intent == CommandIntent.CANCEL
+    assert router.route("Next step please").intent == CommandIntent.CLARIFICATION
+    # "step" must NEVER be suggested or rewritten as "tab".
+    assert suggest_command_candidate("Next step please") is None
+    assert suggest_command_candidate("Do not switch tabs") is None
+    assert suggest_command_candidate("How do I switch tabs?") is None
+    assert suggest_command_candidate("next tap please") == "next tab please"

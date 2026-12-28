@@ -217,17 +217,32 @@ def run_diagnostics(
         )
     )
 
+    from jarvis.speech.microphone import is_sounddevice_available
+    from jarvis.speech.whisper_engine import WhisperCppEngine
+
+    sd_ok = is_sounddevice_available()
+    whisper_status = WhisperCppEngine(config.speech, config.project_root).get_status()
+    voice_state_label = (
+        "Ready (local STT installed; text mode default)"
+        if whisper_status.ready and sd_ok
+        else "Disabled / setup pending (text mode fully usable)"
+    )
+    voice_diag_status = (
+        DiagnosticStatus.OK
+        if whisper_status.ready and sd_ok
+        else DiagnosticStatus.DISABLED
+    )
     checks.append(
         DiagnosticCheck(
-            name="Voice I/O (Phase 2/4)",
-            status=DiagnosticStatus.DISABLED,
-            value="Disabled",
+            name="Voice I/O (Phase 2 STT / Phase 4 TTS)",
+            status=voice_diag_status,
+            value=voice_state_label,
             detail=(
-                "Optional tools on PATH: "
-                + ", ".join(
-                    f"{name}={'yes' if found else 'no'}"
-                    for name, found in info["optional_tools"].items()
-                )
+                f"sounddevice={'yes' if sd_ok else 'no'}, "
+                f"whisper-cli={'yes' if whisper_status.executable_found else 'no'}, "
+                f"model={'yes' if whisper_status.model_found else 'no'}, "
+                f"lang={config.speech.language}, "
+                "TTS=disabled (Phase 4)"
             ),
         )
     )

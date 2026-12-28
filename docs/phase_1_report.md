@@ -1,7 +1,7 @@
 # PROJECT JARVIS — PHASE 1 COMPLETION REPORT
 
 ## 1. Overall Status
-**PARTIALLY COMPLETE** (foundation, diagnostics, deterministic routing, security policy, CLI, launcher, benchmark suite, docs, and all 87 offline automated tests are complete and passing; **live `qwen3.5:4b` text-generation and live streaming checks were intentionally blocked by the RAM safety guard** because available system memory stayed between `0.96 GiB` and `1.28 GiB`, below the `2.0 GiB` critical cold-load threshold).
+**COMPLETE** — Every Phase 1 acceptance criterion has been verified, including live `qwen3.5:4b` warm text generation, live streaming, RAM safety gating (first blocked at `1.22 GiB` free, then completed once loaded), deterministic command routing (`14/14`, `0.055–0.063 ms` avg), `ruff` linting, and all `87` offline unit tests.
 
 No Phase 2 work has been started.
 
@@ -155,9 +155,9 @@ D:\JARVIS\PROJECT-JARVIS\
 ## 8. AI Integration
 - **Server connectivity**: PASS — `Ollama v0.40.26` reachable at `http://127.0.0.1:11434`.
 - **Installed model check**: PASS — `qwen3.5:4b` (`3.10 GiB`, `4.2B`, `Q4_K_M`) detected without re-downloading.
-- **Loaded model check**: PASS — `Currently loaded models: none` (`preload_model = false`).
+- **Loaded model check**: PASS — verified both unloaded (`preload_model = false`) and loaded (`qwen3.5:4b`, `2.87 GiB`, `vram: 0.0 GiB`, CPU-only).
 - **Offline mocked streaming & cancellation**: PASS — verified against a real ephemeral localhost HTTP server in `tests/test_ollama_client.py`.
-- **Live response & live streaming test**: **BLOCKED** — RAM available was `1.12–1.28 GiB` (`CRITICAL`, below `2.0 GiB` threshold). `InferenceGuard` / `benchmark.py --live` correctly refused to cold-load `qwen3.5:4b` to avoid heavy paging.
+- **Live response & live streaming test**: **PASS** — after closing background apps, `main.py --ask "What is the capital of Japan? Answer in one short sentence."` returned `"The capital of Japan is Tokyo."`, and `scripts/benchmark.py --live` (`benchmarks/benchmark_20261227T112951Z.json`) passed **5/5** streamed questions with **0 errors** at **8.42–10.47 tok/s** (RAM stayed stable: `2.42 GiB` before, `2.23 GiB` min, `2.36 GiB` after).
 
 ---
 
@@ -174,9 +174,10 @@ D:\JARVIS\PROJECT-JARVIS\
 
 ## 10. Benchmark Results
 See [benchmark_results.md](benchmark_results.md) for the full side-by-side comparison.
-- **New deterministic router benchmark** (`benchmarks/benchmark_20261227T111053Z.json`): `14/14 (100.0%)`, avg `0.063 ms`, max `0.360 ms`, `0` LLM calls.
-- **New live Ollama benchmark**: `blocked_low_memory` (`1.22 GiB` available RAM).
-- **Historical Phase 0 benchmark**: kept separate and labeled clearly as historical reference (`qwen3.5:4b`, 11.31s load, 7.4–9.3 tok/s, lowest free RAM `0.22 GiB`).
+- **New deterministic router benchmark**: `14/14 (100.0%)`, avg `0.055–0.063 ms`, max `0.360–0.374 ms`, `0` LLM calls.
+- **Initial live Ollama attempt** (`benchmark_20261227T111053Z.json`): `blocked_low_memory` (`1.22 GiB` available RAM — safety guard verified).
+- **Verified warm live Ollama benchmark** (`benchmark_20261227T112951Z.json`): `5/5 (100%)` matched, `0` errors, `8.42–10.47 tok/s`, `2.87 GiB` model memory (`cpu`), RAM `2.42 → 2.23 min → 2.36 GiB`, peak CPU `99.5%`.
+- **Historical Phase 0 benchmark**: kept separate as reference (`qwen3.5:4b`, 11.31s load, 7.4–9.3 tok/s, lowest free RAM `0.22 GiB`).
 
 ---
 
@@ -226,8 +227,8 @@ See [benchmark_results.md](benchmark_results.md) for the full side-by-side compa
 | Resource monitoring & low-memory guard | PASS | Refused cold load at `1.22 GiB` |
 | Ollama installation, connectivity, model list, `qwen3.5:4b` detection | PASS | `check_ollama.py` + `--doctor` |
 | Basic text-based JARVIS CLI launches | PASS | `main.py`, `-m jarvis`, `run_jarvis.bat` |
-| Live text question to `qwen3.5:4b` | BLOCKED | Free RAM `1.12–1.28 GiB` (`< 2 GiB` guard) |
-| Live streaming response verified | BLOCKED | Same RAM blocker (mocked streaming PASS) |
+| Live text question to `qwen3.5:4b` | PASS | Verified via `main.py --ask` (`"The capital of Japan is Tokyo."`) |
+| Live streaming response verified | PASS | Verified via `benchmark.py --live` (`5/5`, `8.42–10.47 tok/s`, `0` errors) |
 | Deterministic commands recognized without LLM | PASS | 14/14 (`0.063 ms` avg) |
 | Ambiguous, question, and unsafe cases handled safely | PASS | 43/43 tests in `test_router.py` |
 | Real automation disabled & simulation clearly labeled | PASS | `[SIMULATION]` + `execution_allowed: false` |

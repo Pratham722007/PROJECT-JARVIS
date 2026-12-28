@@ -22,21 +22,44 @@ keep_alive = "2m"
 
 [performance]
 monitor_resources = true
+# Binary MiB thresholds (1 GiB = 1024 MiB). Internal comparisons use exact bytes.
 memory_monitor_mb = 5120
 memory_warning_mb = 4096
 memory_critical_mb = 2048
+# Minimum RAM headroom required even when an identical compatible model is already warm.
+min_warm_headroom_mb = 512
+# Independent speech thresholds (separate from the 4.00 GiB cold LLM guard).
+audio_capture_min_available_mb = 256
+speech_min_available_mb = 768
 maximum_parallel_requests = 1
 preload_model = false
 max_history_messages = 10
 
 [speech]
-# Reserved for Phase 2 (whisper.cpp) and Phase 4 (Windows TTS / Piper)
+# Phase 2 push-to-talk local STT (whisper.cpp); synthesis reserved for Phase 4.
 enabled = false
 recognition_engine = "whisper.cpp"
 recognition_model = "base"
+model_path = "models/whisper/ggml-base.bin"
+engine_path = ""
+language = "auto"
+device = "default"
 synthesis_engine = "windows"
 voice = "Microsoft David Desktop"
 push_to_talk = true
+push_to_talk_key = "F8"
+min_recording_ms = 250
+max_recording_seconds = 15
+target_sample_rate_hz = 16000
+transcription_timeout_seconds = 30
+review_transcript = true
+# Isolated command recognition defaults (verified against whisper.cpp b5907 --help)
+initial_prompt = ""
+beam_size = 5
+best_of = 5
+max_context = 0
+threads = 4
+temperature = 0.0
 wake_word_enabled = false
 
 [automation]

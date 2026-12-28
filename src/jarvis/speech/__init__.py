@@ -1,4 +1,22 @@
-"""Future speech subsystem (Phase 2 STT via whisper.cpp, Phase 4 TTS via Windows/Piper).
+"""Phase 2 push-to-talk local speech recognition subsystem.
 
-Intentionally unimplemented in Phase 1. No microphone capture or audio playback occurs here.
+All heavy/optional audio dependencies (`sounddevice`, `numpy`) are imported lazily
+inside the functions that need them so typed text mode always starts cleanly even
+when audio packages are absent.
 """
+
+from jarvis.speech.transcriber import (
+    VALID_LANGUAGES,
+    EngineStatus,
+    Transcriber,
+    TranscriptionResult,
+    VoiceState,
+)
+
+__all__ = [
+    "EngineStatus",
+    "Transcriber",
+    "TranscriptionResult",
+    "VALID_LANGUAGES",
+    "VoiceState",
+]

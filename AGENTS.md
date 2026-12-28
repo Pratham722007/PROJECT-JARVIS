@@ -28,10 +28,11 @@ Guidance for future AI coding assistants working inside this repository.
 - `src/jarvis/security/`: fail-closed `SecurityPolicy`, allowlist (`notepad`, `calculator`, `chrome`), risk tiers
 - `src/jarvis/diagnostics/`: `system_info`, `resources` (`InferenceGuard`, `ResourceMonitor`), `health_check`
 - `src/jarvis/interfaces/`: terminal `cli.py`
-- `src/jarvis/speech/`, `automation/`, `memory/`: reserved stubs for future phases (unimplemented)
-- `scripts/`: `setup.ps1`, `doctor.py`, `check_ollama.py`, `benchmark.py`
-- `tests/`: offline pytest suite (mocked/local-only)
-- `docs/`: architecture, installation, hardware, benchmarks, security, dependencies, troubleshooting, phase report
+- `src/jarvis/speech/`: Phase 2 push-to-talk local STT (`microphone`, `audio_processor`, `recorder`, `transcriber`, `whisper_engine`, `push_to_talk`, `pipeline`; lazy-loaded)
+- `src/jarvis/automation/`, `memory/`: reserved stubs for future phases (unimplemented)
+- `scripts/`: `setup.ps1`, `doctor.py`, `check_ollama.py`, `benchmark.py`, `benchmark_memory_phase15.py`, `check_microphone.py`, `benchmark_speech.py`
+- `tests/`: offline pytest suite (120 tests, mocked/local-only)
+- `docs/`: architecture, installation, hardware, benchmarks, security, dependencies, troubleshooting, memory policy, speech recognition, phase 1 & 2 reports
 
 ## Commands
 - Run CLI: `.\.venv\Scripts\python.exe main.py` or `.\run_jarvis.bat`
