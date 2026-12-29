@@ -165,6 +165,12 @@ def matches_plan_template(text: str) -> bool:
     )
 
 
+def is_allowed_plan(text: str) -> bool:
+    """A fixed workflow whose own words (outside quotes) hold nothing prohibited."""
+    unquoted = re.sub(r"\"[^\"]*\"|'[^']*'", "", text)
+    return matches_plan_template(text) and _DANGEROUS_CLAUSE_RE.search(unquoted) is None
+
+
 def _browser_id(raw: str | None) -> str:
     return "edge" if raw and "edge" in raw.lower() else "chrome"
 

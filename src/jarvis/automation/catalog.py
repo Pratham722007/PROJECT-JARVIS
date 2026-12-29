@@ -1,4 +1,4 @@
-"""Fixed allowlist catalog of approved Windows apps, browsers, and Phase 5 actions."""
+"""Built-in app list, the installed Start menu apps, and the fixed Phase 5 actions."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ class AppSpec:
     process_names: frozenset[str]
     aliases: frozenset[str]
     candidate_executables: tuple[str, ...]
+    app_user_id: str = ""  # Start menu apps only: the ID Windows starts them by.
+    program: str = ""  # Start menu apps only: normalized program path, if Windows gives one.
 
 
 APPROVED_APP_SPECS: dict[str, AppSpec] = {
@@ -106,6 +108,31 @@ PHASE5_ACTIONS: frozenset[str] = frozenset(
         "unmute_system",
     }
 )
+
+
+# Start menu apps found on this computer (filled by `apps.InstalledApps`, never by speech).
+_INSTALLED_SPECS: dict[str, AppSpec] = {}
+
+
+def register_installed(specs: list[AppSpec]) -> None:
+    global _INSTALLED_SPECS
+    _INSTALLED_SPECS = {s.app_id: s for s in specs if s.app_id not in APPROVED_APP_SPECS}
+
+
+def installed_specs() -> list[AppSpec]:
+    return list(_INSTALLED_SPECS.values())
+
+
+def app_spec(app_id: str | None) -> AppSpec | None:
+    """The built-in app or the installed Start menu app with this ID."""
+    if not app_id:
+        return None
+    return APPROVED_APP_SPECS.get(app_id) or _INSTALLED_SPECS.get(app_id)
+
+
+def app_name(app_id: str | None, default: str = "application") -> str:
+    spec = app_spec(app_id)
+    return spec.display_name if spec else (app_id or default)
 
 
 def resolve_app_id(raw_name: str | None) -> str | None:

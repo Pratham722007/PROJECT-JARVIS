@@ -68,6 +68,10 @@ class WorkflowCoordinator:
         self._launcher = launcher or RealLauncher()
         self._awaiting_id: int | None = None
 
+    @property
+    def launcher(self) -> LauncherProtocol:
+        return self._launcher
+
     # --- Plans -------------------------------------------------------------------------
 
     def _bind_root(self, plan: ExecutionPlan) -> ExecutionPlan | str:

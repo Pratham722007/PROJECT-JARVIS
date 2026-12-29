@@ -3,7 +3,7 @@
 ## Using it
 - It starts by itself with JARVIS: `start_jarvis_background.bat` (tray icon, no terminal) or `run_jarvis.bat` (terminal). `main.py --text` starts without it.
 - Say **"Hey JARVIS"**, wait for **"Yes, sir?"**, then ask. Or say it in one breath: "Hey JARVIS, what time is it?"
-- For 20 seconds after each answer you can keep talking without the wake phrase.
+- For 60 seconds after each answer you can keep talking without the wake phrase. Then JARVIS says "Standing by, sir."
 - **"That's all"**, "Go to sleep", "Stand by" or "End conversation" ends the conversation. "Go to sleep" never touches Windows.
 
 | You say | What happens |

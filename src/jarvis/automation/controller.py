@@ -24,19 +24,26 @@ from jarvis.automation.browser import BrowserAdapterProtocol, RealBrowserAdapter
 from jarvis.automation.catalog import (
     APPROVED_APP_SPECS,
     SUPPORTED_BROWSER_IDS,
+    app_name,
+    app_spec,
     discover_installed_apps,
 )
 from jarvis.automation.results import ActionPlan, ActionStatus, ExecutionResult
-from jarvis.automation.targets import WindowIdentity
+from jarvis.automation.targets import (
+    WindowIdentity,
+    is_terminal_window,
+    is_windows_desktop,
+)
 from jarvis.automation.windows import RealWindowsAdapter, WindowsAdapterProtocol
 
 # Easily undone actions the owner may allow without a typed /confirm (never file changes).
 EVERYDAY_ACTIONS = frozenset({
     "open_application", "focus_application", "previous_application",
-    "minimize_window", "maximize_window", "restore_window",
+    "minimize_window", "maximize_window", "restore_window", "close_application",
     "next_tab", "previous_tab", "select_tab", "new_tab",
     "volume_up", "volume_down", "mute_system", "unmute_system",
     "navigate_search", "navigate_destination", "open_destination", "open_folder",
+    "write_text", "play_music", "send_prompt",
 })
 
 
@@ -102,8 +109,9 @@ class AutomationController:
             auto = bool(self._auto_actions)
         if auto:
             return (
-                "Desktop control is on. Apps, tabs, volume, websites and folders run without "
-                "asking. File changes still need a typed /confirm <id>. /control off stops this."
+                "Desktop control is on. Apps, tabs, volume, searches, music and writing run "
+                "without asking. File changes still need a typed /confirm <id>. "
+                "/control off stops this."
             )
         return (
             "Assisted control is on for this session. "
@@ -246,11 +254,7 @@ class AutomationController:
         )
 
     def _simulate_text(self, action: str, target_app: str | None, args: dict[str, Any]) -> str:
-        display = (
-            APPROVED_APP_SPECS[target_app].display_name
-            if target_app in APPROVED_APP_SPECS
-            else (target_app or "the browser")
-        )
+        display = app_name(target_app, "the browser")
         if action == "open_application":
             return f"Simulation only. I would open {display}."
         if action == "focus_application":
@@ -260,6 +264,8 @@ class AutomationController:
         if action in {"minimize_window", "maximize_window", "restore_window"}:
             verb = action.split("_")[0]
             return f"Simulation only. I would {verb} {display}."
+        if action == "close_application":
+            return f"Simulation only. I would close {display}."
         if action == "show_desktop":
             return "Simulation only. Show desktop is not enabled for one-way live execution."
         if action == "next_tab":
@@ -351,6 +357,9 @@ class AutomationController:
                 ),
             )
 
+        if action == "close_application":
+            return self._propose_close(target_app, eff_args.get("which", ""), source)
+
         # Resolve window target (never guesses or targets JARVIS itself!).
         target_win: WindowIdentity | None = None
         if action in {"next_tab", "previous_tab", "select_tab", "new_tab"}:
@@ -408,13 +417,13 @@ class AutomationController:
             "maximize_window",
             "restore_window",
         }:
-            if not target_app or target_app not in APPROVED_APP_SPECS:
+            if app_spec(target_app) is None:
                 return ExecutionResult(
                     status=ActionStatus.DENIED,
                     action=action,
                     message="Specify an approved application name first.",
                 )
-            display = APPROVED_APP_SPECS[target_app].display_name
+            display = app_name(target_app)
             with self._lock:
                 pinned_app = self._pinned_apps.get(target_app)
             if pinned_app is not None:
@@ -450,6 +459,8 @@ class AutomationController:
                         )
                 elif len(wins) == 1:
                     target_win = wins[0]
+                elif action in self._auto_actions:
+                    target_win = self._nearest_window(wins, action)
                 else:
                     return ExecutionResult(
                         status=ActionStatus.DENIED,
@@ -462,11 +473,7 @@ class AutomationController:
                         error_code="ambiguous_target",
                     )
 
-        display = (
-            APPROVED_APP_SPECS[target_app].display_name
-            if target_app in APPROVED_APP_SPECS
-            else (target_app or "application")
-        )
+        display = app_name(target_app)
         label = target_win.label if target_win else display
         if action == "next_tab":
             preview = f"Next tab in {label}"
@@ -493,6 +500,70 @@ class AutomationController:
             source=source,
             preview_text=preview,
             side_effects=effects,
+        )
+
+    def _propose_close(self, app_id: str | None, which: str, source: str) -> ExecutionResult:
+        """`which`: "" = the app's only window, "front" = the one in front, "all" = every one."""
+        def _no(message: str, code: str | None = None) -> ExecutionResult:
+            return ExecutionResult(
+                ActionStatus.DENIED, "close_application", message, target_app=app_id,
+                error_code=code,
+            )
+
+        if app_spec(app_id) is None:
+            return _no("Which app should I close? Please say its name.")
+        name = app_name(app_id)
+        wins = [w for w in self._windows.list_windows(app_id=app_id) if not is_windows_desktop(w)]
+        if which == "front":
+            front = self._windows.get_foreground()
+            wins = [w for w in wins if w.hwnd == front]
+        if not wins:
+            return _no(f"I see no open {name} window that I can close.")
+        if any(is_terminal_window(w) for w in wins):
+            return _no(
+                "I do not close terminal windows, because something may be running in them."
+            )
+        if len(wins) > 1 and which != "all":  # Tabs and work could be lost, so never pick one.
+            return _no(
+                f"{name} has {len(wins)} windows open. Say close all {name} windows, or click "
+                "the one you mean and say close this window.",
+                "ambiguous_target",
+            )
+        what = wins[0].label if len(wins) == 1 else f"all {len(wins)} {name} windows"
+        return self._store_plan(
+            action="close_application",
+            target_app=app_id,
+            target=wins[0],
+            endpoint_id=None,
+            args={"windows": tuple(wins)},
+            source=source,
+            preview_text=f"Close {what}",
+            side_effects=("Asks the app to close, like its X button. Never forced.",),
+        )
+
+    def _close_all(self, plan: ActionPlan) -> ExecutionResult:
+        """Close the windows bound to the plan, and stop at the first one that stays open."""
+        windows: tuple[WindowIdentity, ...] = plan.args["windows"]
+        for done, win in enumerate(windows):
+            if done and not self.armed:
+                return ExecutionResult(
+                    ActionStatus.CANCELLED, plan.action,
+                    f"Stopped. I closed {done} of {len(windows)} windows.", dispatched=True,
+                )
+            res = self._windows.close_window(win)
+            if res.status != ActionStatus.VERIFIED:
+                return replace(
+                    res, message=f"I closed {done} of {len(windows)} windows. {res.message}"
+                ) if done else res
+            with self._lock:
+                if self._pinned_browser and self._pinned_browser.hwnd == win.hwnd:
+                    self._pinned_browser = None
+                if (pin := self._pinned_apps.get(win.app_id)) and pin.hwnd == win.hwnd:
+                    del self._pinned_apps[win.app_id]
+        if len(windows) == 1:
+            return res
+        return replace(
+            res, message=f"Closed all {len(windows)} {app_name(plan.target_app)} windows."
         )
 
     def propose_task(
@@ -529,6 +600,13 @@ class AutomationController:
             side_effects=side_effects,
             task=execute,
         )
+
+    @staticmethod
+    def _nearest_window(wins: list[WindowIdentity], action: str) -> WindowIdentity:
+        """The app's front-most window. Windows lists them front to back."""
+        if action == "minimize_window":
+            return next((w for w in wins if w.window_state != "minimized"), wins[0])
+        return wins[0]
 
     def _browser_in_use(self) -> tuple[WindowIdentity | None, str]:
         """The browser window in front, or the only one open. Never a guess between several."""
@@ -767,6 +845,9 @@ class AutomationController:
                     with self._lock:
                         self._previous_app = wins[0]
             return res
+
+        if plan.action == "close_application":
+            return self._close_all(plan)
 
         # All remaining actions require a verified bound WindowIdentity.
         if plan.target_hwnd is None or plan.target_pid is None or plan.target_app is None:

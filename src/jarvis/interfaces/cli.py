@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import threading
 from collections.abc import Callable, Sequence
@@ -29,6 +30,13 @@ logger = get_logger("interfaces.cli")
 
 HELP_TEXT = """Available slash commands:
   /help              Show this help message
+
+Just say or type what you want (more in docs/everyday_commands.md):
+  open, minimize, maximize or close any app         search lofi music on YouTube
+  play Kesariya on Spotify                          write buy milk in Notepad
+  ask ChatGPT what is photosynthesis                send it   (or "... and send it")
+
+Commands:
   /status            Show local AI availability, RAM status, and safety mode
   /doctor            Run full system and environment diagnostics
   /models            List locally installed and currently loaded Ollama models
@@ -136,6 +144,7 @@ class _CliSessionState:
         self._timer: Any = None
         self._workflow: Any = None
         self._page: Any = None
+        self._everyday: Any = None
         self.last_voice: Any = None  # Outcome of the latest /listen (memory only).
         self.runtime: Any = None  # Hands-free runtime while it is on.
         self._instance: Any = None  # Held while hands-free is on, so only one copy listens.
@@ -162,6 +171,18 @@ class _CliSessionState:
                 ram_text_fn=_ram_text,
             )
         return self._workflow
+
+    def get_everyday(self) -> Any:
+        controller = self.get_automation()
+        if self._everyday is None or self._everyday.controller is not controller:
+            from jarvis.planning.everyday import EverydayActions
+
+            self._everyday = EverydayActions(
+                controller=controller, launcher=self.get_workflow().launcher,
+                compose=self.assistant.compose_text,
+                interpret=self.assistant.interpret_request, say=self.say,
+            )
+        return self._everyday
 
     def get_page(self) -> Any:
         if self._page is None:
@@ -190,6 +211,8 @@ class _CliSessionState:
         if self._pipeline is not None and self._pipeline.state.value != "ANSWERING":
             self._pipeline.cancel()
         self.cancel_plan()
+        if self._everyday is not None:
+            self._everyday.cancel()
         if self._automation is not None:
             self._automation.cancel_pending()
         return "Cancelled any pending action, plan, voice, playback, or AI work."
@@ -206,6 +229,7 @@ class _CliSessionState:
         if wanted.run_everyday_actions:
             self.get_automation().allow_without_confirmation(EVERYDAY_ACTIONS)
         self.control_by_default = wanted.control
+        self.get_everyday().apps.warm()
         if self.quiet:  # Windows is locked right now.
             self.rearm_after_lock = wanted.control
             return ""
@@ -289,6 +313,8 @@ class _CliSessionState:
             self._file_service.sandbox.revoke_all()
             self._file_service.journal.clear()
         self.cancel_plan()
+        if self._everyday is not None:
+            self._everyday.cancel()  # Also forgets the last text it wrote.
         if self._timer is not None:
             self._timer.cancel()
         if self._page is not None:
@@ -1037,6 +1063,15 @@ def _handle_page_command(args: list[str], session: _CliSessionState) -> str:
     return f"Unknown /page subcommand {sub!r}. See /help."
 
 
+_WINDOW_KINDS = frozenset({
+    "open_application", "focus_application", "minimize_window", "maximize_window",
+    "restore_window", "close_application",
+})
+# Router answers that may still be an everyday request the router itself does not know.
+_MAY_BE_EVERYDAY = _WINDOW_KINDS | {"question", "refused", "clarification"}
+_STOP_IT_RE = re.compile(r"^stop\s+(?:it|that|this)[.!]*$", re.IGNORECASE)
+
+
 def _route_through_automation(
     text: str,
     session: _CliSessionState,
@@ -1048,18 +1083,40 @@ def _route_through_automation(
 
     Returns (handled, display_text, spoken_text).
     """
+    from jarvis.commands.router import strip_request_wrapper
+    from jarvis.planning.planner import is_allowed_plan
+
     text = strip_address(text) or text
     decision = session.assistant.router.route(text)
     if decision.intent.value in {"stop", "cancel"}:
         if force_simulate:
             return False, "", ""
         session.assistant.handle_input(text)  # Keeps the policy's emergency-stop flag in step.
-        msg = session.stop_all() if decision.intent.value == "stop" else session.cancel_all()
-        return True, msg, "Stopped." if decision.intent.value == "stop" else "Cancelled."
+        if decision.intent.value == "cancel":
+            return True, session.cancel_all(), "Cancelled."
+        was_on = session._automation is not None and session._automation.armed
+        off = " Desktop control is off until you type slash control on." if was_on else ""
+        return True, session.stop_all(), f"Stopped.{off}"
+
+    if _STOP_IT_RE.match(text.strip()) and not force_simulate:
+        session.cancel_all()  # It may mean waiting work as well as music.
+    everyday = session.get_everyday()
+    # Search words and dictated text are data, so they are taken out before any command rule.
+    wanted = everyday.understand(text) if decision.intent.value in _MAY_BE_EVERYDAY else []
+    planned = is_allowed_plan(strip_request_wrapper(text))
+    if wanted and not planned and wanted[0].kind not in _WINDOW_KINDS:
+        done = everyday.run(wanted, source=source, force_simulate=force_simulate)
+        return True, done.text, done.speech_text
 
     workflow_reply = _route_workflow(text, session, source=source, force_simulate=force_simulate)
     if workflow_reply is not None:
         return True, workflow_reply.text, workflow_reply.speech_text
+
+    if not wanted and decision.intent.value == "question" and not force_simulate:
+        wanted = everyday.guess(text)
+    if wanted:
+        done = everyday.run(wanted, source=source, force_simulate=force_simulate)
+        return True, done.text, done.speech_text
 
     if decision.intent.value == "battery_status":
         from jarvis.automation.audio import read_battery_status
@@ -1096,6 +1153,9 @@ def _route_through_automation(
         }
         mapped = action_map.get(intent_name)
     if mapped is None:
+        if decision.message.startswith("Cannot simulate") and session.get_automation().armed:
+            msg = _not_understood(decision.target or "", decision.message)
+            return True, msg, msg
         return False, "", ""
 
     act_name, target_app, act_args = mapped
@@ -1108,6 +1168,14 @@ def _route_through_automation(
         force_simulate=force_simulate,
     )
     return True, res.message, res.speech_text
+
+
+def _not_understood(name: str, message: str) -> str:
+    """One short line: JARVIS cannot hear the next request while it reads out a long one."""
+    if len(name.split()) > 4 or " and " in f" {name} ":
+        return "I did not understand all of that, so I did nothing. Please ask for one thing."
+    hint = message.find("Did you mean")
+    return f"I could not find an app called {name}." + (f" {message[hint:]}" if hint >= 0 else "")
 
 
 def _handle_control_command(args: list[str], session: _CliSessionState) -> str:
@@ -1297,7 +1365,8 @@ def _handle_slash_command(
         return False, f"{__app_name__} v{__version__}"
     if cmd == "/status":
         auto = active_session._automation
-        mode = "ON (each action needs /confirm)" if auto is not None and auto.armed else "off"
+        armed = auto is not None and auto.armed
+        mode = "ON (/control status shows what asks first)" if armed else "off"
         return False, f"{assistant.status_summary()}\nLive control now: {mode}"
     if cmd in {"/doctor", "/diagnostics"}:
         checks = run_diagnostics(config, ai_provider=assistant.ai)

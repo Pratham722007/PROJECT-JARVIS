@@ -23,7 +23,7 @@ end_silence_ms = 800
 
 [conversation_session]
 # How long you can keep talking without repeating "Hey JARVIS".
-follow_up_timeout_seconds = 20.0
+follow_up_timeout_seconds = 60.0
 
 [interruption]
 # Experimental: say "Hey JARVIS" to cut in while it speaks. Best with headphones.

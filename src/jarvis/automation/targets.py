@@ -11,7 +11,13 @@ import os
 import sys
 from dataclasses import dataclass
 
-from jarvis.automation.catalog import APPROVED_APP_SPECS
+from jarvis.automation.apps import window_belongs_to
+from jarvis.automation.catalog import (
+    APPROVED_APP_SPECS,
+    app_name,
+    app_spec,
+    installed_specs,
+)
 
 _DWMWA_CLOAKED = 14
 _GW_OWNER = 4
@@ -182,12 +188,82 @@ def get_window_class_name(hwnd: int) -> str:
         return ""
 
 
+def get_window_app_id(hwnd: int) -> str:
+    """The Start menu ID a window announces for itself (web apps and Store apps do), or ""."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        from win32com.propsys import propsys, pscon
+
+        store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)
+        return str(store.GetValue(pscon.PKEY_AppUserModel_ID).GetValue() or "")
+    except Exception:
+        return ""
+
+
+def get_process_app_id(pid: int) -> str:
+    """The Start menu ID of a Store app's process, or ""."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # Query limited information only.
+        if not handle:
+            return ""
+        try:
+            size = wintypes.UINT(512)
+            buf = ctypes.create_unicode_buffer(512)
+            ok = kernel32.GetApplicationUserModelId(handle, ctypes.byref(size), buf) == 0
+            return buf.value if ok else ""
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return ""
+
+
+def _installed_app_for(hwnd: int, pid: int, title: str, wanted: str | None) -> str | None:
+    import psutil
+
+    specs = installed_specs()
+    chosen = [s for s in specs if s.app_id == wanted] if wanted else specs
+    if not chosen:
+        return None
+    try:
+        exe = psutil.Process(pid).exe()
+    except (psutil.Error, OSError):
+        exe = ""
+    window_id, process_id = get_window_app_id(hwnd), get_process_app_id(pid)
+    for spec in chosen:
+        if window_belongs_to(
+            spec, window_id=window_id, process_id=process_id, exe=exe, title=title, specs=specs
+        ):
+            return spec.app_id
+    return None
+
+
+def is_web_app_window(hwnd: int) -> bool:
+    """A website installed as an app runs in Chrome or Edge but is not a browser window."""
+    return "._crx_" in get_window_app_id(hwnd).lower()
+
+
 def inspect_approved_windows(
     *,
     app_id: str | None = None,
     exclude_pids: set[int] | None = None,
+    include_installed: bool = False,
 ) -> WindowInspectionResult:
-    """Inspect visible top-level windows, separating eligible targets from excluded surfaces."""
+    """Inspect visible top-level windows, separating eligible targets from excluded surfaces.
+
+    Installed Start menu apps are matched only when one is named or `include_installed` is set.
+    """
+    if app_id is not None and app_spec(app_id) is None:
+        return WindowInspectionResult(eligible=[], excluded=[])
+    installed_wanted = include_installed or (
+        app_id is not None and app_id not in APPROVED_APP_SPECS
+    )
     if sys.platform != "win32":
         return WindowInspectionResult(eligible=[], excluded=[])
 
@@ -237,6 +313,11 @@ def inspect_approved_windows(
             return True
 
         matched_app = _app_id_for_process(pname, title_lower)
+        if matched_app is not None and APPROVED_APP_SPECS[matched_app].is_browser:
+            if is_web_app_window(hwnd):
+                matched_app = None
+        if matched_app is None and installed_wanted and length > 0:
+            matched_app = _installed_app_for(hwnd, pid, title_lower, app_id)
         if matched_app is None:
             return True
         if app_id is not None and matched_app != app_id:
@@ -275,7 +356,7 @@ def inspect_approved_windows(
             return True
 
         counts[matched_app] = counts.get(matched_app, 0) + 1
-        display = APPROVED_APP_SPECS[matched_app].display_name
+        display = app_name(matched_app)
         eligible.append(
             WindowIdentity(
                 hwnd=hwnd,
@@ -303,6 +384,30 @@ def enumerate_approved_windows(
 ) -> list[WindowIdentity]:
     """List eligible visible top-level windows matching approved apps (no private titles)."""
     return inspect_approved_windows(app_id=app_id, exclude_pids=exclude_pids).eligible
+
+
+# A terminal ends whatever runs in it without asking, and JARVIS itself may run in one.
+_TERMINAL_CLASSES = frozenset({
+    "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow", "mintty",
+})
+
+
+def is_terminal_window(win: WindowIdentity) -> bool:
+    return win.window_class in _TERMINAL_CLASSES
+
+
+def is_windows_desktop(win: WindowIdentity) -> bool:
+    """The desktop and taskbar belong to Explorer; closing them would offer to shut down."""
+    return win.process_name.lower() == "explorer.exe" and win.window_class != "CabinetWClass"
+
+
+def front_app_window() -> WindowIdentity | None:
+    """The window in front, if it belongs to a known app and not to JARVIS itself."""
+    front = get_foreground_hwnd()
+    if front is None:
+        return None
+    found = inspect_approved_windows(include_installed=True).eligible
+    return next((w for w in found if w.hwnd == front), None)
 
 
 def verify_window_identity(identity: WindowIdentity) -> tuple[bool, str]:

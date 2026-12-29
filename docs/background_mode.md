@@ -22,7 +22,7 @@ The symbol, colour and tooltip change with the state. If the microphone is open,
 Click it for the JARVIS window. Right-click for: listen now, stop speaking, cancel, stop everything, pause, mute, status, Start with Windows, exit. **Ctrl+Alt+J** stops everything.
 
 ## What runs at once and what asks
-Control is on when JARVIS starts. Opening and switching approved apps, tabs, volume, approved websites and approved folders run as soon as you say them.
+Control is on when JARVIS starts. Installed apps, tabs, volume, searches, music, writing text, approved websites and approved folders run as soon as you say them. See [everyday commands](everyday_commands.md).
 
 Creating, renaming or moving files, opening a workspace and opening a note still ask:
 1. The window opens and shows the action, its number and the seconds left (30).

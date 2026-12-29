@@ -10,6 +10,27 @@ All notable changes to PROJECT JARVIS will be documented in this file.
 - Tab commands use the browser window in front, or the only one open.
 - Unlocking Windows restores control if it was on through the start-up settings.
 
+### Added at the owner's request on 2026-12-29: everyday commands
+- Every Start menu app can be opened, focused, minimized, maximized and restored by name (`automation/apps.py`).
+- Search in Chrome, Edge, YouTube and Spotify; play, pause and resume songs in Spotify.
+- Write dictated text in Notepad, Word, Chrome, Edge, YouTube and Spotify, and in the prompt boxes of ChatGPT, Claude, Antigravity and Gemini without sending it (`automation/writer.py`). The local AI can compose the text.
+- "Send it" and "... and send it" press Enter once in the prompt box of ChatGPT, Claude, Antigravity or Gemini (`send_prompt`), added at the owner's request. Not yet tried in the real apps.
+- Extra words and politeness are understood (`planning/spoken.py`). For unusual wording the local AI may suggest one of the same fixed actions, checked against the sentence (`planning/everyday.py`).
+- The speech hint names common apps: 41 of 42 test sentences understood instead of 38, with synthetic voices.
+- Bringing a window to the front is reliable: 30 of 30 in the final live test. Windows often refused it before.
+- Guide: `docs/everyday_commands.md`.
+
+### Added at the owner's request on 2026-12-29: closing apps
+- "Close Spotify", "close this window" and "close all Chrome windows" work for every installed app, like the X button and never by force. Tested with stand-ins and two test windows, not yet in the owner's apps.
+- `docs/future_tasks.md`: suggestions for what JARVIS should learn next.
+
+### Fixed after the owner's log of 2026-12-29 ("after some commands it stops working")
+- JARVIS went back to waiting for "Hey JARVIS" after 20 quiet seconds without a word. It now listens for 60 seconds and says "Standing by, sir." The limits of 20 requests and 10 minutes are now 100 and 60 minutes.
+- A video that keeps talking ends the conversation instead of repeating "That was too long for me".
+- "Stop it" pauses Spotify; "open Gemini and search for ..." writes the question there; "open Amazon through Chrome" searches Google.
+- Unknown apps get one short sentence instead of a 15-second one, during which JARVIS could not hear.
+- A spoken "stop" now says that desktop control is off.
+
 ### Fixed after the owner's first real use (2026-12-29)
 - "Hey JARVIS" was not heard: the wake model scored most of the owner's calls far below its limit. It now listens at three speaking speeds, and weak matches are confirmed by speech recognition before JARVIS reacts (`[wake_word] check_threshold`).
 - Sound that arrives during that check is no longer lost, so "Hey JARVIS", a short pause and a request works.

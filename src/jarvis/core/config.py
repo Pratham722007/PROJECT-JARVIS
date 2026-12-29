@@ -185,9 +185,9 @@ class ListeningConfig:
 @dataclass(frozen=True)
 class ConversationSessionConfig:
     follow_up_enabled: bool = True
-    follow_up_timeout_seconds: float = 20.0
-    max_session_seconds: int = 600
-    max_turns: int = 20
+    follow_up_timeout_seconds: float = 60.0
+    max_session_seconds: int = 3600
+    max_turns: int = 100
     reset_on_end: bool = True
 
 
@@ -477,12 +477,12 @@ def _build_hands_free(raw: dict[str, Any]) -> dict[str, Any]:
         "conversation_session": ConversationSessionConfig(
             follow_up_enabled=_flag("conversation_session", "follow_up_enabled", True),
             follow_up_timeout_seconds=_num(
-                "conversation_session", "follow_up_timeout_seconds", 20.0, 3.0, 120.0
+                "conversation_session", "follow_up_timeout_seconds", 60.0, 3.0, 120.0
             ),
             max_session_seconds=_whole(
-                "conversation_session", "max_session_seconds", 600, 30, 7200
+                "conversation_session", "max_session_seconds", 3600, 30, 7200
             ),
-            max_turns=_whole("conversation_session", "max_turns", 20, 1, 200),
+            max_turns=_whole("conversation_session", "max_turns", 100, 1, 200),
             reset_on_end=_flag("conversation_session", "reset_on_end", True),
         ),
         "interruption": InterruptionConfig(

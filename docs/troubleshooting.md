@@ -48,8 +48,20 @@ In `sounddevice 0.5.6`, `sd.default.device` returns `_InputOutputPair`, which is
 3. Run `.\.venv\Scripts\python.exe main.py --wake-test` for a short guided check.
 4. Raise your microphone level in Windows, or lower `check_threshold` in `[wake_word]` to 0.01.
 
+### It stops reacting after a few commands
+- It said "Standing by, sir": say "Hey JARVIS" again. To change the 60 seconds, set `follow_up_timeout_seconds` (3 to 120) under `[conversation_session]` in `config/local.toml`.
+- It answers "Simulation only": you said "stop", which turns desktop control off. Type `/control on`.
+- It is still speaking: it cannot hear you until it has finished.
+- Otherwise type `/wake status` before you restart it, and keep the output.
+
 ## 10. JARVIS wakes by itself or cuts me off
 Raise `[wake_word] threshold` towards 0.8. If it ends your sentence too early, raise `[listening] end_silence_ms` to 1000 or more.
 
 ## 11. Nothing happens when I start background mode
 Look behind the `^` arrow next to the clock. If a message says JARVIS is already listening, another copy is running. Other causes are in `logs/jarvis.log`.
+
+## 12. A command names the wrong app or does nothing
+- Say the app's name as it appears in the Start menu. JARVIS lists apps when it starts; restart it after installing a new one.
+- "Windows kept another window active": click the app once and ask again. This can happen with apps running as administrator.
+- "could not read it back to check": look at the app before repeating the request, or the text may appear twice.
+- The first use of a large app such as Antigravity can take longer than JARVIS waits (15 seconds). Ask again once it is open.

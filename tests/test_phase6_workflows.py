@@ -915,25 +915,37 @@ def test_window_list_points_out_the_test_window() -> None:
     assert [("TEST WINDOW" in line) for line in shown[1:3]] == [False, True]
 
 
-@pytest.mark.parametrize("attach_ok", [True, False])
-def test_focus_request_joins_the_front_window_and_always_lets_go(attach_ok: bool) -> None:
+@pytest.mark.parametrize(("works_at_once", "attach_ok"), [(True, True), (False, True),
+                                                          (False, False)])
+def test_focus_request_uses_no_keys_and_a_second_way_only_when_needed(
+    works_at_once: bool, attach_ok: bool
+) -> None:
     from jarvis.automation.windows import RealWindowsAdapter
 
     calls: list[tuple[Any, ...]] = []
+    now = [0.0]
 
-    def _attach(own: int, front: int, on: bool) -> bool:
-        calls.append(("attach", own, front, on))
+    def _attach(own: int, thread: int, on: bool) -> bool:
+        calls.append(("attach", thread, on))
         return attach_ok
 
     user32 = SimpleNamespace(
-        IsIconic=lambda _h: False, GetForegroundWindow=lambda: 900,
-        GetWindowThreadProcessId=lambda _h, _p: 77, AttachThreadInput=_attach,
+        IsIconic=lambda _h: False, GetForegroundWindow=lambda: 11 if works_at_once else 900,
+        SendInput=lambda n, event, size: calls.append(("input", n, event.raw == bytes(size))),
+        GetWindowThreadProcessId=lambda _h, _p: 77,
+        AttachThreadInput=_attach, BringWindowToTop=lambda h: calls.append(("top", h)),
         SetForegroundWindow=lambda h: calls.append(("focus", h)),
     )
-    kernel32 = SimpleNamespace(GetCurrentThreadId=lambda: 5)
-    RealWindowsAdapter()._issue_focus_once(11, user32=user32, kernel32=kernel32)
-    release = [("attach", 5, 77, False)] if attach_ok else []
-    assert calls == [("attach", 5, 77, True), ("focus", 11), *release]
+    adapter = RealWindowsAdapter(
+        clock=lambda: now[0], sleeper=lambda s: now.__setitem__(0, now[0] + s)
+    )
+    adapter._issue_focus_once(
+        11, user32=user32, kernel32=SimpleNamespace(GetCurrentThreadId=lambda: 5)
+    )
+    first = [("input", 1, True), ("focus", 11)]  # All zeros: no movement and no button.
+    release = [("attach", 77, False)] if attach_ok else []
+    second = [("attach", 77, True), ("top", 11), ("focus", 11), *release]
+    assert calls == (first if works_at_once else first + second)
 
 
 def test_tab_change_is_not_sent_when_windows_refuses_focus(

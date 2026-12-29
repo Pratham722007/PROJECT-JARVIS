@@ -612,8 +612,12 @@ class VoiceRuntime:
         elif outcome is CaptureOutcome.NO_SPEECH and state is S.WAKE_DETECTED:
             self._acknowledge(turn)
         elif outcome is CaptureOutcome.NO_SPEECH:
-            self._rest()
+            self._stand_by(turn)
         else:
+            self._misses += 1
+            if self._misses > 1:  # A video or a talk in the room, not a request.
+                self._stand_by(turn)
+                return
             self.machine.move(S.SPEAKING)
             if not self.submit(lambda: self._say(turn, "That was too long for me, sir.")):
                 self._rest()
@@ -795,7 +799,7 @@ class VoiceRuntime:
         if result.reply is None:
             self._misses += 1
             if self._misses > 1:  # Background noise must not keep the conversation open.
-                self._rest()
+                self._stand_by(turn)
             elif self._turns_used == 0:
                 self._say(turn, _short_problem(result.error or ""))
             else:
@@ -868,7 +872,29 @@ class VoiceRuntime:
         if can_hear and (waiting or (conv.follow_up_enabled and not over)):
             state = S.AWAITING_CONFIRMATION if waiting else S.FOLLOW_UP
             self._begin_listening(self.turn, state, conv.follow_up_timeout_seconds)
+        elif can_hear and over:
+            self._stand_by(self.turn)
         else:
+            self._rest()
+
+    def _stand_by(self, turn: int) -> None:
+        """End the conversation and say so: from now on only "Hey JARVIS" is heard."""
+        if self.state is S.AWAITING_CONFIRMATION:
+            self._rest()
+            return
+        spoken = self._turns_used > 0  # Without a request, one line on the screen is enough.
+
+        def _job() -> None:
+            if turn != self.turn:
+                return
+            self._tell("JARVIS", 'Standing by. Say "Hey JARVIS" when you need me.')
+            if spoken:
+                self.session.say("Standing by, sir.")
+            if self._wait_for_speech(turn):
+                self._rest()
+
+        self.machine.move(S.SPEAKING)
+        if not self.submit(_job):
             self._rest()
 
     def _forget_session(self) -> None:

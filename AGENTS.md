@@ -25,7 +25,7 @@ Guidance for future AI coding assistants working inside this repository.
 - `src/jarvis/core/`: config, logging, exceptions, types, `JarvisAssistant`
 - `src/jarvis/ai/`: `AIProvider` interface, loopback-only `OllamaClient`, `OllamaServerManager`, prompts
 - `src/jarvis/commands/`: deterministic `CommandRouter`, `RoutingDecision`, independent `CommandValidator`
-- `src/jarvis/security/`: fail-closed `SecurityPolicy`, risk tiers (the live app allowlist is in `automation/catalog.py`: `notepad`, `calculator`, `chrome`, `edge`, `spotify`)
+- `src/jarvis/security/`: fail-closed `SecurityPolicy`, risk tiers (fixed apps are in `automation/catalog.py`; since 2026-12-29 the owner also allows every Start menu app, found by `automation/apps.py`)
 - `src/jarvis/diagnostics/`: `system_info`, `resources` (`InferenceGuard`, `ResourceMonitor`), `health_check`
 - `src/jarvis/interfaces/`: terminal `cli.py`, `live_phase6.py` (supervised live checks)
 - `src/jarvis/speech/`: Phase 2 push-to-talk local STT (`microphone`, `audio_processor`, `recorder`, `transcriber`, `whisper_engine`, `push_to_talk`, `pipeline`; lazy-loaded)
@@ -35,6 +35,9 @@ Guidance for future AI coding assistants working inside this repository.
 - `src/jarvis/interfaces/background.py`, `tray.py`, `control_window.py`: background mode; the window types into the same `/confirm <id>` gate
 - `src/jarvis/memory/`: volatile session memory only (nothing persisted)
 - `src/jarvis/automation/`: `AutomationController` (the only `/confirm <id>` gate), window/tab/audio adapters, `launcher.py`, `live_suite.py`
+- `src/jarvis/automation/writer.py`: types the owner's words into named apps and plays Spotify songs. It must never save or type into any other app. Only `send_prompt` presses Enter in an AI prompt box, once, and only for the owner's own "send it" (owner decision 2026-12-29); never let the model or a retry trigger it
+- Closing apps (`close_application`, owner request 2026-12-29) only sends the normal close request. Never end a process, never pick one of several windows, never close terminals, and never let the model suggest closing
+- `src/jarvis/planning/spoken.py`, `everyday.py`: understand free wording; the model may only suggest the same fixed actions, checked by `check_guess`
 - `src/jarvis/planning/`: `intents.py` (phrases), `planner.py`, `runner.py`, `workflow.py` (runs one approved step at a time)
 - `src/jarvis/files/`, `browser/`, `skills/`, `routines/`: scoped files, approved sites and hidden page session, summaries, TOML routines
 - `[ollama] auto_start` lets JARVIS start its own Ollama for an AI question; only entry points in `cli.py`/`background.py` pass a server manager, and only that copy may be closed. Tests must never start the real one (`tests/conftest.py`).

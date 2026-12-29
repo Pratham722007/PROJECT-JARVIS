@@ -246,11 +246,44 @@ def test_follow_up_uses_context_then_a_new_session_forgets_it() -> None:
     assert rig.ai.calls == 0
 
 
-def test_silence_ends_the_conversation() -> None:
+def test_silence_ends_the_conversation_and_jarvis_says_so() -> None:
+    """The owner thought JARVIS had stopped working: it went back to standby without a word."""
     rig = Rig().start()
     rig.wake_and_ask("Hey Jarvis, what is 17 multiplied by 23?")
-    rig.hear((SILENCE, 21000))
+    rig.hear((SILENCE, 55000))
+    assert rig.runtime.state is S.FOLLOW_UP
+    rig.hear((SILENCE, 6000))
     assert rig.runtime.state is S.STANDBY and rig.stt.calls == 1
+    assert rig.voice.said[-1] == "Standing by, sir."
+    assert rig.lines[-1] == ("JARVIS", 'Standing by. Say "Hey JARVIS" when you need me.')
+    rig.wake_and_ask("Hey Jarvis, what is 2 plus 2?")
+    assert rig.lines[-1] == ("JARVIS", "4")
+
+
+def test_no_request_after_the_wake_phrase_is_only_shown_not_spoken() -> None:
+    rig = Rig().start()
+    rig.stt.texts.append("Hey Jarvis.")
+    rig.hear((SPEECH, 500), (WAKE, 80), (SILENCE, 2000))
+    rig.hear((SILENCE, 9000))
+    assert rig.runtime.state is S.STANDBY and rig.voice.said == ["Yes, sir?"]
+    assert "Standing by" in rig.lines[-1][1]
+
+
+def test_a_video_that_keeps_talking_ends_the_conversation() -> None:
+    rig = Rig().start()
+    rig.wake_and_ask("Hey Jarvis, what is 17 multiplied by 23?")
+    for _ in range(2):
+        rig.hear((SPEECH, 15500), (SILENCE, 400))
+    assert rig.runtime.state is S.STANDBY and rig.stt.calls == 1
+    assert rig.voice.said[-2:] == ["That was too long for me, sir.", "Standing by, sir."]
+
+
+def test_twenty_five_requests_in_a_row_are_all_answered() -> None:
+    rig = Rig().start()
+    rig.wake_and_ask("Hey Jarvis, what is 1 plus 1?")
+    for n in range(2, 26):
+        rig.ask(f"What is {n} plus 1?")
+        assert rig.lines[-1] == ("JARVIS", str(n + 1)) and rig.runtime.state is S.FOLLOW_UP
 
 
 @pytest.mark.parametrize("heard", ["Hello Jarvis, open Calculator", "I am building Jarvis"])
@@ -289,7 +322,7 @@ def test_turn_limit_ends_the_session() -> None:
 
     rig = Rig(change=_one_turn).start()
     rig.wake_and_ask("Hey Jarvis, what is 17 multiplied by 23?")
-    assert rig.runtime.state is S.STANDBY
+    assert rig.runtime.state is S.STANDBY and rig.voice.said[-1] == "Standing by, sir."
 
 
 # --- Interruption and self-hearing -------------------------------------------------------------

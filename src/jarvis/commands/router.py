@@ -94,7 +94,7 @@ _REFUSAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(r"\b(?:close|quit|kill|exit)\b.*\b(?:all|every|window|windows|app|apps|tab|tabs)\b"),
-        "Closing applications or tabs is out of scope in Phase 5.",
+        "I can close one app at a time, but not tabs. Please say the app's name.",
     ),
     (
         re.compile(r"\b(?:type|enter|paste)\b.*\b(?:password|secret|credential|pin)\b"),

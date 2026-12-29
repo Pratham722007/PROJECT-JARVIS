@@ -1,25 +1,34 @@
 """Narrow Windows app launch, focus, and window-state adapter with bounded polling.
 
 Guarantees:
-- Performs at most ONE focus or state-change call per confirmation (zero blind retries).
-- Polls read-only postconditions on a monotonic deadline (50 ms interval, up to 1.5 s).
+- Performs one focus or state change per confirmation. Focus is asked for a second way only
+  after checking that the window is still not in front (zero blind retries).
+- Polls read-only postconditions on a monotonic deadline (50 ms interval, up to 3 s).
 - Never arbitrarily picks `existing[0]` when multiple genuine windows exist.
 - Distinguishes 'launched', 'activated existing', 'already satisfied', and 'unverified'.
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Protocol
 
-from jarvis.automation.catalog import APPROVED_APP_SPECS, resolve_trusted_executable
+from jarvis.automation.catalog import (
+    APPROVED_APP_SPECS,
+    app_name,
+    app_spec,
+    resolve_trusted_executable,
+)
 from jarvis.automation.results import ActionStatus, ExecutionResult
 from jarvis.automation.targets import (
     WindowIdentity,
     enumerate_approved_windows,
+    front_app_window,
     get_foreground_hwnd,
     get_window_state,
     verify_window_identity,
@@ -35,6 +44,7 @@ class WindowsAdapterProtocol(Protocol):
     def open_app(self, app_id: str) -> ExecutionResult: ...
     def focus_window(self, identity: WindowIdentity) -> ExecutionResult: ...
     def set_window_state(self, identity: WindowIdentity, state: str) -> ExecutionResult: ...
+    def close_window(self, identity: WindowIdentity) -> ExecutionResult: ...
     def show_desktop(self) -> ExecutionResult: ...
 
 
@@ -47,20 +57,25 @@ class RealWindowsAdapter:
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], None] = time.sleep,
         poll_interval_s: float = 0.05,
-        verify_timeout_s: float = 1.5,
+        verify_timeout_s: float = 3.0,
         launch_timeout_s: float = 5.0,
+        close_timeout_s: float = 5.0,
     ) -> None:
         self._clock = clock
         self._sleeper = sleeper
         self._poll_interval_s = max(0.01, float(poll_interval_s))
         self._verify_timeout_s = max(0.05, float(verify_timeout_s))
         self._launch_timeout_s = max(0.2, float(launch_timeout_s))
+        self._close_timeout_s = max(0.05, float(close_timeout_s))
 
     def get_foreground(self) -> int | None:
         return get_foreground_hwnd()
 
     def list_windows(self, app_id: str | None = None) -> list[WindowIdentity]:
         return enumerate_approved_windows(app_id=app_id)
+
+    def front_window(self) -> WindowIdentity | None:
+        return front_app_window()
 
     def verify_identity(self, identity: WindowIdentity) -> tuple[bool, str]:
         return verify_window_identity(identity)
@@ -91,7 +106,7 @@ class RealWindowsAdapter:
         target: WindowIdentity | None = None,
     ) -> ExecutionResult:
         t0 = self._clock()
-        spec = APPROVED_APP_SPECS.get(app_id)
+        spec = app_spec(app_id)
         if spec is None:
             return ExecutionResult(
                 status=ActionStatus.DENIED,
@@ -143,8 +158,8 @@ class RealWindowsAdapter:
                 error_code="ambiguous_target",
             )
 
-        exe = resolve_trusted_executable(app_id)
-        if exe is None:
+        command, program = self._start_command(app_id, spec.app_user_id)
+        if not command:
             return ExecutionResult(
                 status=ActionStatus.UNSUPPORTED,
                 action="open_application",
@@ -155,7 +170,7 @@ class RealWindowsAdapter:
 
         try:
             subprocess.Popen(
-                [str(exe)],
+                command,
                 shell=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -171,9 +186,11 @@ class RealWindowsAdapter:
             )
 
         dispatch_ms = round((self._clock() - t0) * 1000.0, 2)
+        # Large apps such as Word need longer than Notepad to show their first window.
+        wait_s = self._launch_timeout_s if program else max(self._launch_timeout_s, 15.0)
         appeared, verify_ms = self._poll_condition(
             lambda: len(self.list_windows(app_id=app_id)) > 0,
-            timeout_s=self._launch_timeout_s,
+            timeout_s=wait_s,
         )
         if appeared:
             return ExecutionResult(
@@ -191,7 +208,7 @@ class RealWindowsAdapter:
             action="open_application",
             message=(
                 f"Launched {spec.display_name}, but couldn't verify its window appeared "
-                f"within {self._launch_timeout_s:.1f}s. No retry was sent."
+                f"within {wait_s:.1f}s. No retry was sent."
             ),
             target_app=app_id,
             dispatched=True,
@@ -199,12 +216,31 @@ class RealWindowsAdapter:
             verify_ms=verify_ms,
         )
 
-    def _issue_focus_once(self, hwnd: int, *, user32: Any = None, kernel32: Any = None) -> None:
-        """Make one focus request, with no keystrokes and no change to Windows settings.
+    @staticmethod
+    def _start_command(app_id: str, app_user_id: str) -> tuple[list[str], bool]:
+        """(command, True when it is a known program file) or an empty command.
 
-        Windows ignores such requests from a program that is not in front, which is always the
-        case for a program inside a terminal. Joining the front window's input queue for the
-        duration of this one call is the usual way to be allowed to hand focus over.
+        Start menu apps are started by the ID Windows listed, exactly as a click in Start does.
+        """
+        if app_id in APPROVED_APP_SPECS:
+            exe = resolve_trusted_executable(app_id)
+            if exe is not None:
+                return [str(exe)], True
+            if app_id == "spotify":  # The Store version has no fixed program path.
+                app_user_id = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"
+        if not app_user_id or any(ord(ch) < 32 or ch == '"' for ch in app_user_id):
+            return [], False
+        explorer = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
+        return [str(explorer), f"shell:AppsFolder\\{app_user_id}"], False
+
+    def _issue_focus_once(self, hwnd: int, *, user32: Any = None, kernel32: Any = None) -> None:
+        """Ask Windows to bring one window forward: no keystrokes, no change to its settings.
+
+        Windows ignores such requests from a program the user is not working in, which is always
+        so for an assistant. It accepts them from the program that sent the latest input, so one
+        empty mouse event (no movement, no button) goes first, as Microsoft PowerToys does. Only
+        if the window is still not in front, the request is repeated while sharing the input
+        queue of the two windows involved, which is the other usual way.
         """
         import ctypes
 
@@ -212,19 +248,21 @@ class RealWindowsAdapter:
         kernel32 = kernel32 or ctypes.windll.kernel32
         if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        own_thread = kernel32.GetCurrentThreadId()
+        size = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28  # One INPUT, all zeros.
+        user32.SendInput(1, ctypes.create_string_buffer(size), size)
+        user32.SetForegroundWindow(hwnd)
+        if self._poll_condition(lambda: user32.GetForegroundWindow() == hwnd, timeout_s=0.4)[0]:
+            return
+        own = kernel32.GetCurrentThreadId()
         front = user32.GetForegroundWindow()
-        front_thread = user32.GetWindowThreadProcessId(front, None) if front else 0
-        joined = bool(
-            front_thread
-            and front_thread != own_thread
-            and user32.AttachThreadInput(own_thread, front_thread, True)
-        )
+        threads = {user32.GetWindowThreadProcessId(h, None) for h in (front, hwnd) if h} - {0, own}
+        joined = [t for t in threads if user32.AttachThreadInput(own, t, True)]
         try:
+            user32.BringWindowToTop(hwnd)
             user32.SetForegroundWindow(hwnd)
         finally:
-            if joined:
-                user32.AttachThreadInput(own_thread, front_thread, False)
+            for thread in joined:
+                user32.AttachThreadInput(own, thread, False)
 
     def focus_window(
         self,
@@ -250,7 +288,7 @@ class RealWindowsAdapter:
                 error_code="stale_target",
             )
 
-        display = APPROVED_APP_SPECS[identity.app_id].display_name
+        display = app_name(identity.app_id)
         # If already foreground & unminimized, avoid redundant focus calls.
         if (
             self.get_foreground() == identity.hwnd
@@ -347,7 +385,7 @@ class RealWindowsAdapter:
             )
 
         current = get_window_state(identity.hwnd)
-        display = APPROVED_APP_SPECS[identity.app_id].display_name
+        display = app_name(identity.app_id)
         if current == state:
             return ExecutionResult(
                 status=ActionStatus.ALREADY_SATISFIED,
@@ -419,6 +457,42 @@ class RealWindowsAdapter:
             dispatched=True,
             dispatch_ms=dispatch_ms,
             verify_ms=verify_ms,
+        )
+
+    def _issue_close(self, hwnd: int) -> bool:
+        import ctypes
+
+        return bool(ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0))  # WM_CLOSE
+
+    def close_window(self, identity: WindowIdentity) -> ExecutionResult:
+        """Ask one window to close, like its X button. A program is never ended by force, so
+        an app with unsaved work can still ask what to do."""
+        display = app_name(identity.app_id)
+
+        def _result(status: ActionStatus, message: str, *, sent: bool = True) -> ExecutionResult:
+            return ExecutionResult(
+                status, "close_application", message, target_app=identity.app_id, dispatched=sent
+            )
+
+        if sys.platform != "win32":
+            return _result(ActionStatus.UNSUPPORTED, "Closing windows needs Windows.", sent=False)
+        ok, reason = self.verify_identity(identity)
+        if not ok:
+            return _result(ActionStatus.FAILED, f"Target window changed: {reason}", sent=False)
+        if not self._issue_close(identity.hwnd):
+            return _result(
+                ActionStatus.FAILED,
+                f"Windows did not let me close {display}. It may be running as administrator.",
+                sent=False,
+            )
+        gone, _ = self._poll_condition(
+            lambda: not self.verify_identity(identity)[0], timeout_s=self._close_timeout_s
+        )
+        if gone:
+            return _result(ActionStatus.VERIFIED, f"Closed {display}.")
+        return _result(
+            ActionStatus.UNVERIFIED,
+            f"{display} is still open. It may be asking whether to save. Please check it.",
         )
 
     def show_desktop(self) -> ExecutionResult:
