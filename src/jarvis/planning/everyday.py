@@ -166,6 +166,11 @@ class EverydayActions:
                 break
         return WorkflowReply("\n".join(shown), " ".join(spoken))
 
+    def write_words(self, action: SpokenAction, *, source: str) -> ExecutionResult:
+        """One part of a dictation, through the same gate and writer as "write ... in Word"."""
+        self._stopped = False
+        return self._write(action, source, False)
+
     def _one(self, action: SpokenAction, source: str, simulate: bool) -> ExecutionResult:
         kind = action.kind
         if kind == "ask":

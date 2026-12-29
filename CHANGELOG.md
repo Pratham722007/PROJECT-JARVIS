@@ -24,6 +24,16 @@ All notable changes to PROJECT JARVIS will be documented in this file.
 - "Close Spotify", "close this window" and "close all Chrome windows" work for every installed app, like the X button and never by force. Tested with stand-ins and two test windows, not yet in the owner's apps.
 - `docs/future_tasks.md`: suggestions for what JARVIS should learn next.
 
+### Added at the owner's request on 2026-12-29: the list in `docs/future_tasks.md`
+- Reminders, alarms, a to-do list, facts, own shortcuts and `/saved` (`personal/`, `planning/requests.py`). Kept in `data/personal.json`.
+- Scroll, back, forward, refresh, close, reopen and find tabs; YouTube videos; next and previous song; exact volume; brightness; side by side; screenshots; lock; save, copy, paste and undo (`automation/desktop.py`).
+- Weather, news and a read-only calendar (`online/`), with `[online]` and `[calendar]` settings.
+- "Summarize this page", quizzes, dictation, "repeat that" and "what can you do?".
+- WhatsApp messages, sent only after a separate "send it" (`automation/whatsapp.py`).
+- Common Hindi and mixed Hindi-English requests (`planning/hindi.py`), "Hindi mode" and "English mode".
+- `[ollama] small_model`: a smaller model for times of little memory. Off, because none is installed. The 4 GiB limit of the usual model is unchanged.
+- Page, tab, YouTube and side-by-side control were tried in separate Chrome and Edge test browsers, weather and news on the real services, and the quiz with the local model. The rest was tested with stand-ins only.
+
 ### Fixed after the owner's log of 2026-12-29 ("after some commands it stops working")
 - JARVIS went back to waiting for "Hey JARVIS" after 20 quiet seconds without a word. It now listens for 60 seconds and says "Standing by, sir." The limits of 20 requests and 10 minutes are now 100 and 60 minutes.
 - A video that keeps talking ends the conversation instead of repeating "That was too long for me".

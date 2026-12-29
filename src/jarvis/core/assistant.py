@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 
 from jarvis.ai.base import AIProvider
@@ -12,7 +13,7 @@ from jarvis.ai.prompts import DEFAULT_SYSTEM_PROMPT
 from jarvis.commands.router import CommandRouter
 from jarvis.commands.utilities import try_handle_utility
 from jarvis.commands.validator import CommandValidator
-from jarvis.core.config import JarvisConfig
+from jarvis.core.config import JarvisConfig, PerformanceConfig
 from jarvis.core.exceptions import (
     ConcurrencyLimitError,
     InsufficientMemoryError,
@@ -167,9 +168,10 @@ class JarvisAssistant:
             return True
         if self.server is None:
             return False
+        small = self.config.ollama.small_model
         decision = evaluate_llm_policy(
             self._memory_reader(), model_already_loaded=False,
-            performance_config=self.config.performance,
+            performance_config=self._small_limits() if small else self.config.performance,
         )
         if not decision.allowed:
             raise InsufficientMemoryError(decision.reason or "Not enough free memory for the AI.")
@@ -188,11 +190,48 @@ class JarvisAssistant:
         if self.server is not None:
             self.server.stop_temporary()
 
-    def _loaded_model_state(self) -> tuple[bool, bool]:
+    def _small_limits(self) -> PerformanceConfig:
+        """The small model's own memory limit. The critical limit stays the same."""
+        perf = self.config.performance
+        return replace(perf, memory_warning_mb=perf.small_model_min_free_mb)
+
+    def _acquire(self) -> tuple[str, str | None]:
+        """Reserve the AI for one call. Returns (small model name or "", warning).
+
+        The usual model is preferred. Only when memory is too short to load it, and the owner set
+        up a small one that is installed and fits its own limit, does the small one answer.
+        """
+        snapshot = self._memory_reader()
+        loaded, compatible = self._loaded_model_state()
+        small = self.config.ollama.small_model
+        if small and not loaded:
+            limits = self._small_limits()
+            enough = evaluate_llm_policy(
+                snapshot, model_already_loaded=False, performance_config=self.config.performance
+            ).allowed
+            if not enough and self.ai.model_exists(small):
+                loaded, compatible = self._loaded_model_state(small)
+                return small, self.guard.acquire(
+                    model_already_loaded=loaded, context_compatible=compatible,
+                    snapshot=snapshot, performance_config=limits,
+                )
+        return "", self.guard.acquire(
+            model_already_loaded=loaded, context_compatible=compatible, snapshot=snapshot
+        )
+
+    def unload_models(self) -> None:
+        """Give the memory of the models JARVIS uses back."""
+        names = [self.config.ollama.model, self.config.ollama.small_model]
+        running = {r.name.lower() for r in self.ai.list_running_models()} if names[1] else set()
+        self.ai.unload_model(names[0])
+        if names[1].lower() in running:
+            self.ai.unload_model(names[1])
+
+    def _loaded_model_state(self, name: str = "") -> tuple[bool, bool]:
         """Return (model_loaded, context_compatible). Uncertain state is treated as cold."""
         try:
             running = self.ai.list_running_models()
-            target = self.config.ollama.model.lower()
+            target = (name or self.config.ollama.model).lower()
             match = next((r for r in running if r.name.lower() == target), None)
             if match is None:
                 return False, False
@@ -393,6 +432,26 @@ class JarvisAssistant:
         prompt = f"Apps: {', '.join(apps)}\nSentence: {request}"
         return self._ask_once(INTERPRET_SYSTEM_PROMPT, prompt, INTERPRET_MAX_TOKENS)[0]
 
+    def make_quiz(self, notes: str, count: int) -> list[tuple[str, str]]:
+        """Questions and answers from the owner's notes. The notes are untrusted text."""
+        from jarvis.skills.quiz import QUIZ_SYSTEM_PROMPT, parse_quiz
+        from jarvis.skills.summarizer import _MARKER_RE
+
+        room = min(600, 70 * count)
+        notes = _MARKER_RE.sub("", notes)
+        while True:
+            prompt = (
+                f"Write {count} questions from these notes.\n--- BEGIN UNTRUSTED DATA ---\n"
+                f"{notes}\n--- END UNTRUSTED DATA ---"
+            )
+            try:
+                raw, _ = self._ask_once(QUIZ_SYSTEM_PROMPT, prompt, room)
+                return parse_quiz(raw, count)
+            except ContextOverflowError:
+                if len(notes) < 400:
+                    raise
+                notes = notes[: len(notes) * 3 // 4]
+
     def _ask_once(self, system: str, prompt: str, max_tokens: int) -> tuple[str, bool]:
         """One separate model call under the normal memory guard. Returns (text, was cut off)."""
         messages, _ = pack_context_messages(
@@ -402,13 +461,10 @@ class JarvisAssistant:
         )
         if not self._ensure_server() or not self.ai.model_exists(self.config.ollama.model):
             raise OllamaUnavailableError("The local Ollama model is not available.")
-        loaded, compatible = self._loaded_model_state()
-        self.guard.acquire(
-            model_already_loaded=loaded, context_compatible=compatible,
-            snapshot=self._memory_reader(),
-        )
+        small, _ = self._acquire()
         try:
-            response = self.ai.chat(messages, max_tokens=max_tokens)
+            use = {"model": small} if small else {}
+            response = self.ai.chat(messages, max_tokens=max_tokens, **use)
         finally:
             self.guard.release()
         return response.content.strip(), response.done_reason == "length"
@@ -506,19 +562,17 @@ class JarvisAssistant:
                 error="ollama_error",
             )
 
-        already_loaded, context_compatible = self._loaded_model_state()
         warning_msg: str | None = None
         try:
-            warning_msg = self.guard.acquire(
-                model_already_loaded=already_loaded,
-                context_compatible=context_compatible,
-                snapshot=self._memory_reader(),
-            )
+            small, warning_msg = self._acquire()
         except (InsufficientMemoryError, ConcurrencyLimitError) as exc:
             return _blocked(exc)
 
         if warning_msg:
             logger.info(warning_msg)
+        use = {"model": small} if small else {}
+        if small:
+            logger.info("Memory is short, so the small model '%s' answers.", small)
 
         if not self.memory.is_request_current(generation, request_id):
             self.guard.release()
@@ -542,9 +596,10 @@ class JarvisAssistant:
                     messages,
                     on_token=_guarded_on_token,
                     cancel_event=self._cancel_event,
+                    **use,
                 )
             else:
-                response = self.ai.chat(messages)
+                response = self.ai.chat(messages, **use)
                 if response.content:
                     _guarded_on_token(response.content)
 

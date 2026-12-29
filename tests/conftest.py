@@ -26,7 +26,7 @@ def _set_default(monkeypatch: pytest.MonkeyPatch, cls: type, **defaults: object)
 @pytest.fixture(autouse=True)
 def _never_touch_the_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests never read the real Start menu, start a program, press a key or reach Word."""
-    from jarvis.automation import apps, launcher, windows, writer
+    from jarvis.automation import apps, desktop, launcher, windows, writer
 
     def _refuse(*_a: object, **_k: object) -> None:
         raise AssertionError("A test tried to act on the real desktop.")
@@ -40,4 +40,23 @@ def _never_touch_the_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(windows.RealWindowsAdapter, "_issue_close", _refuse)
     monkeypatch.setattr(writer, "_send", _refuse)
+    for name in ("_lock_windows", "_apply_brightness", "_place", "_invoke"):
+        monkeypatch.setattr(desktop, name, _refuse)
+    monkeypatch.setattr(desktop.RealDesktop, "_grab", _refuse)
     monkeypatch.setattr(writer, "_message", _refuse)
+
+
+@pytest.fixture(autouse=True)
+def _never_use_the_internet_or_real_notes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Lookups stay offline, and the owner's saved reminders and lists are never opened."""
+    from jarvis.core.config import JarvisConfig
+    from jarvis.online import fetch
+
+    def _refuse(*_a: object, **_k: object) -> bytes:
+        raise AssertionError("A test tried to reach the internet.")
+
+    folder = tmp_path_factory.mktemp("data")
+    monkeypatch.setattr(fetch, "_open", _refuse)
+    monkeypatch.setattr(JarvisConfig, "data_dir", property(lambda self: folder))

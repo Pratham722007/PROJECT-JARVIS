@@ -40,3 +40,8 @@ To test a different cold-load threshold experimentally for a single PowerShell s
 $env:JARVIS_MEMORY_WARNING_MB = "4096"   # default / rollback value
 ```
 For permanent personal overrides, place `[performance]` keys in gitignored `config/local.toml`.
+
+## 6. Small model for times of little memory (2026-12-29, off)
+`[ollama] small_model` may name a smaller installed model. It answers only when the usual model is not loaded and its 4 GiB limit refuses it. The small model then has its own limit, `[performance] small_model_min_free_mb`. The default of 3072 MiB is an **estimate, not a measurement**. It can never be set below `memory_critical_mb`, and the 4 GiB limit of the usual model is unchanged.
+
+No small model is installed: the owner decided on 2026-12-29 not to download one for now. Before turning it on, measure how much memory it really uses.

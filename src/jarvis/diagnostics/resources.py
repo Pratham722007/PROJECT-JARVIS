@@ -519,7 +519,9 @@ class InferenceGuard:
         context_compatible: bool = True,
         snapshot: MemorySnapshot | None = None,
         max_snapshot_age_s: float = DEFAULT_MAX_SNAPSHOT_AGE_S,
+        performance_config: PerformanceConfig | None = None,
     ) -> str | None:
+        """`performance_config` holds the limits of a smaller model, for this call only."""
         acquired = self._semaphore.acquire(blocking=False)
         if not acquired:
             raise ConcurrencyLimitError(
@@ -540,7 +542,7 @@ class InferenceGuard:
             effective_snapshot,
             model_already_loaded=model_already_loaded,
             context_compatible=context_compatible,
-            performance_config=self.performance_config,
+            performance_config=performance_config or self.performance_config,
         )
         if not decision.allowed:
             self._semaphore.release()

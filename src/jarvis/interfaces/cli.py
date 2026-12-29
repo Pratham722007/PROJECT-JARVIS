@@ -116,6 +116,10 @@ Phase 6 plans, files, pages and routines (nothing runs without your /confirm):
   /timer start <minutes, or 10s> | status | cancel
   /skills            Show what is ready on this laptop
 
+Reminders, lists, facts and shortcuts you asked JARVIS to keep:
+  /saved             Show everything that is kept on this laptop
+  /saved erase       Erase all of it (asks for /confirm)
+
 Examples:
   What is artificial intelligence?
   Switch to Chrome
@@ -124,6 +128,8 @@ Examples:
   Open Chrome and search YouTube for Python tutorials
   Start a 25 minute timer
   Create folder Test in study and create note Ideas with 'my first note'
+  Remind me at 6 pm to call mom
+  What is the weather in Delhi?
   How do I switch tabs?"""
 
 
@@ -145,6 +151,8 @@ class _CliSessionState:
         self._workflow: Any = None
         self._page: Any = None
         self._everyday: Any = None
+        self._requests: Any = None
+        self.last_said = ""  # For "repeat that". In memory only.
         self.last_voice: Any = None  # Outcome of the latest /listen (memory only).
         self.runtime: Any = None  # Hands-free runtime while it is on.
         self._instance: Any = None  # Held while hands-free is on, so only one copy listens.
@@ -184,6 +192,22 @@ class _CliSessionState:
             )
         return self._everyday
 
+    def get_requests(self) -> Any:
+        if self._requests is None:
+            from jarvis.planning.requests import EverydayRequests
+
+            self._requests = EverydayRequests(self)
+        return self._requests
+
+    def remember_said(self, text: str) -> None:
+        if text.strip("\0 \n"):
+            self.last_said = text
+
+    def set_language(self, choice: str) -> None:
+        self.language = choice
+        if self._pipeline is not None:
+            self._pipeline.language = choice
+
     def get_page(self) -> Any:
         if self._page is None:
             from jarvis.browser.page_backend import PlaywrightPageBackend
@@ -192,7 +216,7 @@ class _CliSessionState:
         return self._page
 
     def say(self, text: str) -> None:
-        if text and not self.quiet and self._tts is not None and self._tts.enabled:
+        if text.strip("\0 \n") and not self.quiet and self._tts is not None and self._tts.enabled:
             self._tts.speak_text(text)
 
     def cancel_plan(self) -> None:
@@ -213,6 +237,8 @@ class _CliSessionState:
         self.cancel_plan()
         if self._everyday is not None:
             self._everyday.cancel()
+        if self._requests is not None:
+            self._requests.cancel()
         if self._automation is not None:
             self._automation.cancel_pending()
         return "Cancelled any pending action, plan, voice, playback, or AI work."
@@ -230,6 +256,7 @@ class _CliSessionState:
             self.get_automation().allow_without_confirmation(EVERYDAY_ACTIONS)
         self.control_by_default = wanted.control
         self.get_everyday().apps.warm()
+        self.get_requests().start()  # Saved reminders and alarms.
         if self.quiet:  # Windows is locked right now.
             self.rearm_after_lock = wanted.control
             return ""
@@ -237,6 +264,7 @@ class _CliSessionState:
 
     def lock_control(self) -> None:
         """Windows was locked: control goes off, and may return only as the owner's default."""
+        self.last_said = ""
         if self._automation is not None:
             self.rearm_after_lock = self.control_by_default and self._automation.armed
             self._automation.disarm()
@@ -265,6 +293,8 @@ class _CliSessionState:
 
     def close(self) -> None:
         """Release everything this session owns before exit."""
+        if self._requests is not None:
+            self._requests.close()
         self.stop_hands_free()
         if self._automation is not None:
             self._automation.forget_session()
@@ -733,6 +763,8 @@ def _run_interactive_listen(session: _CliSessionState) -> str:
 
             return f"{read_microphone_setting()} Raise it in Settings > System > Sound > Input."
         return result.error
+    if result.reply is not None:
+        session.remember_said(spoken_reply or result.reply.text)
     if result.reply is not None and not streamed:
         session.say(spoken_reply or result.reply.text)
         return result.reply.text
@@ -1084,9 +1116,14 @@ def _route_through_automation(
     Returns (handled, display_text, spoken_text).
     """
     from jarvis.commands.router import strip_request_wrapper
+    from jarvis.planning.hindi import to_english
     from jarvis.planning.planner import is_allowed_plan
 
     text = strip_address(text) or text
+    requests = session.get_requests()
+    if not force_simulate and (first := requests.in_progress(text, source)) is not None:
+        return True, first.text, first.speech_text
+    text = to_english(text) or text
     decision = session.assistant.router.route(text)
     if decision.intent.value in {"stop", "cancel"}:
         if force_simulate:
@@ -1100,6 +1137,9 @@ def _route_through_automation(
 
     if _STOP_IT_RE.match(text.strip()) and not force_simulate:
         session.cancel_all()  # It may mean waiting work as well as music.
+    more = requests.handle(text, source=source, force_simulate=force_simulate)
+    if more is not None:
+        return True, more.text, more.speech_text
     everyday = session.get_everyday()
     # Search words and dictated text are data, so they are taken out before any command rule.
     wanted = everyday.understand(text) if decision.intent.value in _MAY_BE_EVERYDAY else []
@@ -1458,9 +1498,7 @@ def _handle_slash_command(
         choice = args[0].strip().lower()
         if choice not in VALID_LANGUAGES:
             return False, f"Unsupported language {choice!r}. Choose one of: auto, en, hi."
-        active_session.language = choice
-        if active_session._pipeline is not None:
-            active_session._pipeline.language = choice
+        active_session.set_language(choice)
         return False, f"Speech language set to '{choice}' for this session."
     if cmd == "/speech-status":
         return False, _format_speech_status(active_session)
@@ -1504,6 +1542,10 @@ def _handle_slash_command(
         finally:
             if runtime is not None:
                 runtime.confirm_finished()
+    if cmd == "/saved":
+        if args and args[0].lower() == "erase":
+            return False, active_session.get_requests().erase_everything()
+        return False, active_session.get_requests().saved_text()
     if cmd in {"/wake", "/listening", "/session"} or (cmd == "/mic" and args):
         return False, _handle_hands_free_command(cmd, args, active_session)
     if cmd == "/tts":
@@ -1677,6 +1719,7 @@ def _answer_typed(text: str, session: _CliSessionState, write: Callable[[str], N
     handled, shown, spoken = _route_through_automation(text, session, source="typed")
     if handled:
         write(f"JARVIS: {shown}\n")
+        session.remember_said(spoken)
         session.say(spoken)
         return
 
@@ -1700,6 +1743,7 @@ def _answer_typed(text: str, session: _CliSessionState, write: Callable[[str], N
         write("\nJARVIS: Operation cancelled.\n" if streamed else "JARVIS: Operation cancelled.\n")
         return
 
+    session.remember_said(reply.text)
     if streamed:
         write("\n")
         if tts is not None and reply.error is None:

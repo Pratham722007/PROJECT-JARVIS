@@ -21,6 +21,7 @@ from jarvis.core.logging_config import get_logger
 from jarvis.core.types import AssistantReply
 from jarvis.diagnostics.resources import get_memory_snapshot
 from jarvis.runtime.phrases import (
+    SILENT,
     SessionCommand,
     is_other_phrase,
     parse_session_command,
@@ -59,6 +60,8 @@ _REFUSED_WINDOW_S = 60.0
 _BUSY_FACTOR = 5.0
 _HELD_FRAMES = 125  # At most 10 s of sound waits for a check to finish.
 _OVERLAP_FRAMES = 6  # Of the checked sound, also reused: a call may begin right at its end.
+_DICTATION_PART_S = 12.0  # A longer part of a dictation is written before the next one.
+_DICTATION_WAIT_S = 30.0  # A pause for thought this long ends the dictation.
 _ECHO_GUARD_S = 0.35  # Ignore the microphone briefly after JARVIS stops speaking.
 _HEARING = {S.LISTENING, S.FOLLOW_UP, S.AWAITING_CONFIRMATION}
 _WORKING = {S.TRANSCRIBING, S.ROUTING, S.THINKING}
@@ -418,6 +421,9 @@ class VoiceRuntime:
         self._locked = False
         self.session.quiet = False
         self.session.unlock_control()
+        requests = getattr(self.session, "_requests", None)
+        if requests is not None:
+            self.submit(requests.back_from_lock)
         if self.running and self._home_before_lock is S.STANDBY:
             self.resume()
 
@@ -593,7 +599,14 @@ class VoiceRuntime:
                     return
                 self.counts["wakes"] += 1
                 self._unsure, self._unsure_audio = False, []
-        outcome = self.capture.feed(frame)
+        dictating = state is not S.WAKE_DETECTED and self._dictating()
+        if dictating and self.capture.speech_ms and (
+            self.capture.frames_ms >= _DICTATION_PART_S * 1000
+        ):
+            outcome = CaptureOutcome.COMPLETE  # Write this part, and go on with the next.
+            self._held.append(frame)
+        else:
+            outcome = self.capture.feed(frame)
         if outcome is CaptureOutcome.LISTENING:
             return
         turn = self._turn
@@ -604,7 +617,7 @@ class VoiceRuntime:
         elif outcome is CaptureOutcome.COMPLETE or unsure:
             audio = self.capture.take() if outcome is CaptureOutcome.COMPLETE else _join(heard)
             after_wake, self._after_wake = self._after_wake and state is S.WAKE_DETECTED, False
-            self._checking = unsure
+            self._checking = unsure or dictating
             self._held.extend(heard[-_OVERLAP_FRAMES:])
             self.machine.move(S.TRANSCRIBING)
             if not self.submit(lambda: self._answer(turn, audio, after_wake, unsure)):
@@ -667,6 +680,8 @@ class VoiceRuntime:
             for frame in held[used:]:
                 if self.state is S.LISTENING:
                     self._capture_frame(frame, S.LISTENING)
+                elif self._checking:
+                    self._held.append(frame)
             return True
 
     def _speak_then_listen(self, turn: int, text: str, timeout_s: float) -> None:
@@ -737,7 +752,7 @@ class VoiceRuntime:
             if turn != self.turn:
                 return AssistantReply(text="", source="policy", mode="cancelled")
             self._tell("You", transcript)
-            ending = parse_session_command(transcript)
+            ending = None if self._dictating() else parse_session_command(transcript)
             if ending is not None:
                 spoken = _FAREWELLS[ending]
                 return AssistantReply(text=spoken, source="deterministic", mode="control")
@@ -816,6 +831,7 @@ class VoiceRuntime:
         reply = result.reply
         self._used_model = self._used_model or reply.source == "ai_model"
         self._tell("JARVIS", reply.text)
+        self.session.remember_said(spoken or reply.text)
         if reply.error == "resource_guard":
             spoken = (
                 "I don't have enough free memory for that question, sir. "
@@ -827,7 +843,7 @@ class VoiceRuntime:
         else:
             text = spoken or reply.text
             text = text.replace("Confirm in the terminal.", self._confirm_hint)
-            if self._turns_used == 1 and ending is None:
+            if self._turns_used == 1 and ending is None and text != SILENT:
                 text = polite(text)
             self.machine.move(S.SPEAKING)
             self.session.say(text)
@@ -855,6 +871,10 @@ class VoiceRuntime:
 
     # --- Conversation ------------------------------------------------------------------------
 
+    def _dictating(self) -> bool:
+        requests = getattr(self.session, "_requests", None)
+        return bool(requests is not None and requests.dictating)
+
     def _pending_approval(self) -> bool:
         auto = self.session._automation
         return bool(auto is not None and auto.pending_plan is not None)
@@ -869,7 +889,10 @@ class VoiceRuntime:
             or self._clock() - started > conv.max_session_seconds
         )
         can_hear = self.stream.is_open and self._home is not S.MUTED and not self._locked
-        if can_hear and (waiting or (conv.follow_up_enabled and not over)):
+        if can_hear and self._dictating() and not waiting:
+            if not self._hear_held(self.turn):  # Words from the last seconds come first.
+                self._begin_listening(self.turn, S.FOLLOW_UP, _DICTATION_WAIT_S)
+        elif can_hear and (waiting or (conv.follow_up_enabled and not over)):
             state = S.AWAITING_CONFIRMATION if waiting else S.FOLLOW_UP
             self._begin_listening(self.turn, state, conv.follow_up_timeout_seconds)
         elif can_hear and over:
@@ -884,9 +907,14 @@ class VoiceRuntime:
             return
         spoken = self._turns_used > 0  # Without a request, one line on the screen is enough.
 
+        was_dictating = self._dictating() and self.session.get_requests().end_dictation()
+
         def _job() -> None:
             if turn != self.turn:
                 return
+            if was_dictating:
+                self._tell("JARVIS", "Dictation is off.")
+                self.session.say("Dictation is off.")
             self._tell("JARVIS", 'Standing by. Say "Hey JARVIS" when you need me.')
             if spoken:
                 self.session.say("Standing by, sir.")
@@ -918,7 +946,7 @@ class VoiceRuntime:
         if free >= _LOW_MEMORY_GIB:
             return
         try:
-            self.session.assistant.ai.unload_model(self.config.ollama.model)
+            self.session.assistant.unload_models()
             logger.info("Released the language model: %.2f GiB was free.", free)
         except Exception as exc:
             logger.info("The language model could not be released: %s", type(exc).__name__)

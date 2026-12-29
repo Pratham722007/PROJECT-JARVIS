@@ -5,9 +5,11 @@ from __future__ import annotations
 import re
 from enum import StrEnum
 
-_NAME = r"(?:jarvis|jarvi|jarvas|jarves|jarvus|javis|jervis|charvis|chavis|garvis)"
+# Speech recognition writes the name in Hindi letters while it listens for Hindi.
+_NAME_HI = r"(?:ज़|ज)ा?र्?(?:वि|वी|भि|बि)[सशज]"
+_NAME = rf"(?:{_NAME_HI}|jarvis|jarvi|jarvas|jarves|jarvus|javis|jervis|charvis|chavis|garvis)"
 # "Here", "pay", "page" and "play" are how speech recognition often writes a soft "hey".
-_HEY = r"(?:hey|hay|hei|hi|ey|eh|he|a|here|pay|page|play)"
+_HEY = r"(?:हेय|हे|है|अरे|ए|hey|hay|hei|hi|ey|eh|he|a|here|pay|page|play)"
 _WAKE_RE = re.compile(rf"^\W*{_HEY}\W+{_NAME}\b(?:'s\b)?[\s,.!?;:-]*", re.IGNORECASE)
 
 
@@ -51,6 +53,9 @@ def is_other_phrase(transcript: str) -> bool:
     different phrase, so the caller asks again instead of ignoring the owner.
     """
     return not strip_wake_phrase(transcript)[0] and bool(_OTHER_CALL_RE.search(transcript))
+
+
+SILENT = "\0"  # A spoken answer that says nothing, for example after each dictated part.
 
 
 class SessionCommand(StrEnum):

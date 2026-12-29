@@ -22,6 +22,9 @@ keep_alive = "2m"
 # Start the local Ollama server when an AI question needs it, and close that copy on exit.
 # An Ollama that was already running is never closed.
 auto_start = true
+# A smaller installed model that answers when memory is too short for the one above.
+# Empty means off. JARVIS never downloads a model by itself.
+small_model = ""
 
 [performance]
 monitor_resources = true
@@ -38,6 +41,8 @@ tts_min_available_mb = 384
 maximum_parallel_requests = 1
 preload_model = false
 max_history_messages = 10
+# Free memory the small model needs before it is loaded. An estimate: measure it first.
+small_model_min_free_mb = 3072
 
 [speech]
 # Phase 2 push-to-talk local STT (whisper.cpp); synthesis reserved for Phase 4.
@@ -142,6 +147,17 @@ control = true
 # Apps, tabs, volume, approved websites and approved folders run without /confirm.
 # Creating, renaming or moving files still needs a typed /confirm.
 run_everyday_actions = true
+
+[online]
+# Weather (Open-Meteo) and headlines (Google News). Only the place or topic you ask about is sent.
+enabled = true
+# Used when you name no city. Saying "my city is Delhi" does the same.
+city = ""
+
+[calendar]
+# For "what do I have today": an .ics file, or the private https address of your Google or Outlook
+# calendar. That address works like a password, so put it only in config/local.toml.
+source = ""
 
 [automation]
 # Real desktop automation MUST remain disabled in Phase 1

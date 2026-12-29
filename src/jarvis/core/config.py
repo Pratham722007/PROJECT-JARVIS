@@ -88,6 +88,7 @@ class OllamaConfig:
     request_timeout_seconds: int = 120
     keep_alive: str = "2m"
     auto_start: bool = False
+    small_model: str = ""  # Answers when memory is short. Empty means off.
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ class PerformanceConfig:
     maximum_parallel_requests: int = 1
     preload_model: bool = False
     max_history_messages: int = 10
+    small_model_min_free_mb: int = 3072  # An estimate until the small model is measured.
 
 
 @dataclass(frozen=True)
@@ -229,6 +231,21 @@ class StartupConfig:
 
 
 @dataclass(frozen=True)
+class OnlineConfig:
+    """Weather and news lookups. Only the place or topic asked about is sent."""
+
+    enabled: bool = False
+    city: str = ""
+
+
+@dataclass(frozen=True)
+class CalendarConfig:
+    """An .ics file, or the calendar's private https address (works like a password)."""
+
+    source: str = ""
+
+
+@dataclass(frozen=True)
 class PrivacyConfig:
     store_audio: bool = False
     store_conversations: bool = False
@@ -262,6 +279,8 @@ class JarvisConfig:
     interruption: InterruptionConfig = field(default_factory=InterruptionConfig)
     background: BackgroundConfig = field(default_factory=BackgroundConfig)
     startup: StartupConfig = field(default_factory=StartupConfig)
+    online: OnlineConfig = field(default_factory=OnlineConfig)
+    calendar: CalendarConfig = field(default_factory=CalendarConfig)
     automation: AutomationConfig = field(default_factory=AutomationConfig)
     privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
@@ -283,6 +302,8 @@ class JarvisConfig:
         """Serialize configuration for display without exposing absolute paths unnecessarily."""
         data = asdict(self)
         data["project_root"] = str(self.project_root)
+        if data["calendar"]["source"]:
+            data["calendar"]["source"] = "(set, not shown)"
         return data
 
 
@@ -290,6 +311,12 @@ def _require_bool(section: str, key: str, value: Any) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"[{section}].{key} must be a boolean, got {type(value).__name__}.")
     return value
+
+
+def _optional_text(section: str, key: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f"[{section}].{key} must be text.")
+    return value.strip()
 
 
 def _require_int(section: str, key: str, value: Any, *, minimum: int, maximum: int) -> int:
@@ -436,6 +463,9 @@ def _build_hands_free(raw: dict[str, Any]) -> dict[str, Any]:
             raise ConfigError(f"[{sec}].{key} must be one of {sorted(allowed)}, got {value!r}.")
         return value
 
+    def _optional(sec: str, key: str) -> str:
+        return _optional_text(sec, key, _table(sec).get(key, ""))
+
     wake = _table("wake_word")
     keyword = _require_str("wake_word", "keyword", wake.get("keyword", "Hey JARVIS"))
     if keyword.lower() != "hey jarvis":
@@ -504,6 +534,11 @@ def _build_hands_free(raw: dict[str, Any]) -> dict[str, Any]:
             control=_flag("startup", "control", False),
             run_everyday_actions=_flag("startup", "run_everyday_actions", False),
         ),
+        "online": OnlineConfig(
+            enabled=_flag("online", "enabled", False),
+            city=_optional("online", "city")[:60],
+        ),
+        "calendar": CalendarConfig(source=_optional("calendar", "source")),
     }
 
 
@@ -573,6 +608,7 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         ),
         keep_alive=_require_str("ollama", "keep_alive", ollama_raw.get("keep_alive", "2m")),
         auto_start=_require_bool("ollama", "auto_start", ollama_raw.get("auto_start", False)),
+        small_model=_optional_text("ollama", "small_model", ollama_raw.get("small_model", "")),
     )
 
     mem_monitor = _require_int(
@@ -642,6 +678,11 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         max_history_messages=_require_int(
             "performance", "max_history_messages", perf_raw.get("max_history_messages", 10),
             minimum=0, maximum=100,
+        ),
+        small_model_min_free_mb=_require_int(
+            "performance", "small_model_min_free_mb",
+            perf_raw.get("small_model_min_free_mb", max(3072, mem_critical)),
+            minimum=mem_critical, maximum=65536,
         ),
     )
 

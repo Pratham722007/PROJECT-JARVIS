@@ -44,6 +44,10 @@ EVERYDAY_ACTIONS = frozenset({
     "volume_up", "volume_down", "mute_system", "unmute_system",
     "navigate_search", "navigate_destination", "open_destination", "open_folder",
     "write_text", "play_music", "send_prompt",
+    # Asked for by the owner on 2026-12-29. "erase_personal" is left out on purpose.
+    "save_personal", "page_control", "close_tab", "reopen_tab", "switch_tab", "media_control",
+    "set_volume", "set_brightness", "arrange_windows", "take_screenshot", "lock_computer",
+    "edit_command", "write_message", "send_message",
 })
 
 

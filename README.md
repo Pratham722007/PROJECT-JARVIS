@@ -125,7 +125,7 @@ Double-click `start_jarvis_background.bat`, or use the terminal:
 .\run_jarvis.bat
 ```
 It starts listening, speaking and with desktop control on. Everyday actions run at once; file changes ask for `/confirm`. Add `--text` for typing only.
-Say "Hey JARVIS", wait for "Yes, sir?", then ask. [What you can say](docs/everyday_commands.md): open or close any installed app, search, play a song, write text. Test it with your own voice:
+Say "Hey JARVIS", wait for "Yes, sir?", then ask. [What you can say](docs/everyday_commands.md): open or close any installed app, search, play a song, write text, set reminders, control the open page, ask for the weather. Test it with your own voice:
 ```powershell
 .\.venv\Scripts\python.exe scripts\verify_phase7.py --mode live-suite
 ```

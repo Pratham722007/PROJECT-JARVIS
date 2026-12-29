@@ -147,6 +147,11 @@ class UtteranceCapture:
         return self._speech_ms
 
     @property
+    def frames_ms(self) -> int:
+        """Length of the sound collected so far."""
+        return len(self._frames) * FRAME_MS
+
+    @property
     def silence_ms(self) -> int:
         return self._silence_ms
 

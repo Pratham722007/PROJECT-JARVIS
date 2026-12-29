@@ -1,75 +1,21 @@
 # What JARVIS should learn next
 
-Written on 2026-12-29 by the AI assistant that works on this project. These are suggestions, not promises: nothing in the tables below works yet, unless a row says so. Everything can stay free and run on this laptop. For what works today, see [everyday_commands.md](everyday_commands.md).
+Updated on 2026-12-29. The first list on this page (reminders, page control, weather, WhatsApp, Hindi and more) has been built. See [everyday_commands.md](everyday_commands.md) for what you can say.
 
-**Size** is a rough guess: S = small, M = medium, L = large.
+## Built, but not proven yet
+These were tested with stand-ins only. They need you at the laptop:
 
-## My top 5
+1. **WhatsApp**: write to yourself or a friend who knows, then "send it".
+2. **Closing apps, "send it" in the AI apps, save, copy, paste and undo, next song, lock**, in your real apps.
+3. **Your own voice**: Hindi, dictation, and `scripts\verify_phase7.py --mode live-suite`.
 
-| # | Task | You would say | Why it matters | Size |
-| :--- | :--- | :--- | :--- | :--- |
-| 1 | Reminders and alarms | "remind me at 6 pm to call mom", "wake me at 7" | The most useful thing a voice assistant does. Today there is only a timer, and it is lost when JARVIS closes. | M |
-| 2 | Answer when memory is low | any question | JARVIS refuses AI questions when less than about 4 GiB of memory is free, which happened in your own sessions. A smaller model for short answers could fix this. | M |
-| 3 | Control the page you are looking at | "scroll down", "go back", "refresh", "close this tab" | You search by voice today, but then need the mouse. | M |
-| 4 | Better music and video control | "next song", "previous song", "play the first video", "pause the video" | Only play, pause and resume work now, and only in Spotify. | M |
-| 5 | Exact volume and brightness | "set volume to 40", "make the screen darker" | Volume only moves in 5% steps now. | S |
+## Waiting for you
 
-## Everyday help
-
-| Task | You would say | Size |
-| :--- | :--- | :--- |
-| Say the last answer again | "repeat that" | S |
-| Spoken list of abilities | "what can you do?" | S |
-| Weather, from a free service | "what is the weather in Delhi?" | S |
-| News headlines | "what is the news today?" | M |
-| To-do list | "add milk to my list", "read my list" | M |
-| Remember facts you choose | "remember that my exam is on Friday" | M |
-
-## Windows and apps
-
-| Task | You would say | Size |
-| :--- | :--- | :--- |
-| Place windows side by side | "put Chrome on the left and Word on the right" | S |
-| Take a screenshot | "take a screenshot" | S |
-| Lock the laptop | "lock the laptop" | S |
-| Save, copy, paste and undo in Word and Notepad | "save this", "copy that" | M |
-| Switch to a tab by its name | "switch to the Gmail tab" | M |
-| Reopen a closed tab (only a preview now) | "reopen the closed tab" | S |
-
-## Study and work
-
-| Task | You would say | Size |
-| :--- | :--- | :--- |
-| Summarize the open page or selected text | "summarize this page" | M |
-| Your own shortcuts | "when I say study time, open Word, Spotify and Chrome" | M |
-| Quiz from your notes | "ask me 5 questions from my biology notes" | M |
-| Long dictation | "start dictation" ... "stop dictation" | L |
-| Hindi and mixed Hindi-English | "Chrome kholo", "gaana bajao" | L |
-
-## Messages
-
-| Task | You would say | Size |
-| :--- | :--- | :--- |
-| WhatsApp: write a message, send only after "send it" | "write to Mom on WhatsApp: I will be late" | L |
-| Calendar: read today's plan | "what do I have today?" | L |
-
-## Make these solid first
-
-New abilities are worth less if the present ones are not reliable. I would do these before the top 5:
-
-1. **Try closing apps and "send it" in the real apps.** Both are tested only with stand-ins and test windows.
-2. **Finish the test with your own voice** (`scripts\verify_phase7.py --mode live-suite`). Most speech tests used computer voices.
-3. **Let you interrupt JARVIS while it speaks.** It cannot hear you then. The setting exists but is off, because on loudspeakers JARVIS may hear itself. It needs testing.
-
-## Needs your decision
-
-| Task | What you would be agreeing to |
+| Task | What is missing |
 | :--- | :--- |
-| Reminders, to-do list, remembered facts | Saving that text on this laptop. Today JARVIS saves no personal content. |
-| Smaller AI model, Hindi speech | A free download. Name, size and licence would be shown first. |
-| Weather and news | Sending the place or topic to a website. |
-| WhatsApp, calendar | Letting JARVIS work in an app that holds private messages. |
-| Copy and paste | Letting JARVIS use the clipboard, which can hold passwords. |
+| Answers when memory is low | The switch is ready but off. It needs a small AI model, which is a free download you decided against for now. Its memory use must then be measured. |
+| Your calendar in "what do I have today" | Your calendar's private address in `config/local.toml`. |
+| Interrupting JARVIS while it speaks | A test with your loudspeakers, because JARVIS may hear itself. The setting exists and is off. |
 
 ## What I would not add
 
