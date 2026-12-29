@@ -65,6 +65,33 @@ class TTSController:
         self._worker: threading.Thread | None = None
         self._last_error = ""
         self._fallback_warned = False
+        self._inflight = 0  # Phrases queued, being synthesized, or playing.
+        self._fixed_phrases: dict[str, AudioClip] = {}  # JARVIS's own short lines, RAM only.
+
+    @property
+    def is_busy(self) -> bool:
+        """True while anything is queued, being prepared, or audible."""
+        with self._lock:
+            return self._inflight > 0
+
+    def prepare_phrase(self, text: str) -> bool:
+        """Synthesize a fixed line such as "Yes, sir?" once so it can play without delay."""
+        if self._backend is None or text in self._fixed_phrases:
+            return text in self._fixed_phrases
+        allowed = can_run_tts(
+            self._memory_snapshot_fn(), performance_config=self.performance_config
+        ).allowed
+        if not allowed:
+            return False
+        try:
+            clip = self._backend.synthesize(prepare_text_for_speech(text), speed=self.speed)
+        except Exception as exc:
+            logger.info("Could not prepare a fixed phrase: %s", exc)
+            return False
+        if clip.pcm16_bytes:
+            self._fixed_phrases[prepare_text_for_speech(text)] = clip
+        self._ensure_worker()  # Its idle timer frees the voice model again.
+        return bool(clip.pcm16_bytes)
 
     @property
     def state(self) -> TTSState:
@@ -90,6 +117,7 @@ class TTSController:
         if self._backend is not None:
             self._backend.release()
         self._backend = backend
+        self._fixed_phrases.clear()
         self.profile_id = profile_id
         self._fallback_warned = False
 
@@ -150,26 +178,44 @@ class TTSController:
             return
         self._ensure_worker()
         try:
+            with self._lock:
+                self._inflight += 1
             self._queue.put_nowait((gen, req_id, phrase))
         except queue.Full:
+            self._phrase_done()
             # Never block the terminal. Keep what is queued so speech stays in order.
             with self._lock:
                 self._last_error = "Reply was too long to speak completely."
             logger.info("TTS queue full; the end of this reply will not be spoken.")
 
+    def _phrase_done(self) -> None:
+        with self._lock:
+            self._inflight = max(0, self._inflight - 1)
+
     def _worker_loop(self) -> None:
+        idle_s = float(self.config.idle_release_seconds)
         while True:
-            item = self._queue.get()
+            try:
+                item = self._queue.get(timeout=idle_s if idle_s > 0 else None)
+            except queue.Empty:
+                self.release_backend()  # Free the voice model when nothing was said for a while.
+                item = self._queue.get()
             if item is None:
                 return
-            gen, req_id, phrase = item
-            if not self._is_current(gen, req_id):
-                continue
+            try:
+                self._speak_phrase(*item)
+            finally:
+                self._phrase_done()
 
-            if self._backend is None:
-                self._set_state(TTSState.UNAVAILABLE)
-                continue
+    def _speak_phrase(self, gen: int, req_id: int, phrase: str) -> None:
+        if not self._is_current(gen, req_id):
+            return
+        if self._backend is None:
+            self._set_state(TTSState.UNAVAILABLE)
+            return
 
+        clip = self._fixed_phrases.get(phrase)
+        if clip is None:
             mem_dec = can_run_tts(
                 self._memory_snapshot_fn(),
                 performance_config=self.performance_config,
@@ -181,33 +227,33 @@ class TTSController:
                     self._fallback_warned = True
                     logger.info("TTS skipped due to low RAM: %s", mem_dec.reason)
                 self._set_state(TTSState.IDLE)
-                continue
+                return
 
             self._set_state(TTSState.SYNTHESIZING)
             try:
-                clip: AudioClip = self._backend.synthesize(phrase, speed=self.speed)
+                clip = self._backend.synthesize(phrase, speed=self.speed)
             except Exception as exc:
                 with self._lock:
                     self._last_error = str(exc)
                 logger.info("TTS synthesis failed (text reply preserved): %s", exc)
                 self._set_state(TTSState.IDLE)
-                continue
+                return
 
-            if not self._is_current(gen, req_id) or not clip.pcm16_bytes:
-                self._set_state(TTSState.IDLE)
-                continue
-
-            self._set_state(TTSState.PLAYING)
-            ok, _, err = self._player.play_clip(
-                clip,
-                gain=self.gain,
-                should_abort=lambda g=gen, r=req_id: not self._is_current(g, r),
-            )
-            if not ok and err:
-                with self._lock:
-                    self._last_error = err
-                logger.info("TTS playback error: %s", err)
+        if not self._is_current(gen, req_id) or not clip.pcm16_bytes:
             self._set_state(TTSState.IDLE)
+            return
+
+        self._set_state(TTSState.PLAYING)
+        ok, _, err = self._player.play_clip(
+            clip,
+            gain=self.gain,
+            should_abort=lambda: not self._is_current(gen, req_id),
+        )
+        if not ok and err:
+            with self._lock:
+                self._last_error = err
+            logger.info("TTS playback error: %s", err)
+        self._set_state(TTSState.IDLE)
 
     def stop_playback(self) -> None:
         """Silence current playback and flush queued phrases (keeps text turn intact)."""
@@ -220,9 +266,11 @@ class TTSController:
         self._player.abort()
         while True:
             try:
-                self._queue.get_nowait()
+                dropped = self._queue.get_nowait()
             except queue.Empty:
                 break
+            if dropped is not None:
+                self._phrase_done()
         self._set_state(TTSState.IDLE)
 
     def prepare_for_microphone(self, *, tail_guard_s: float = 0.08) -> None:

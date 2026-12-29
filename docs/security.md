@@ -34,6 +34,20 @@
 - **Untrusted text:** pages and documents are data. Summaries run with no tools and cannot start an action.
 - **Routines:** each step is validated against a fixed list; the preview shows the real effect even if the file's description says otherwise.
 
+## Phase 7 boundaries (hands-free and background)
+- **Listening is opt-in.** The microphone opens only after `/wake on`, `--wake`, `--background`, the owner's own `[wake_word] enabled = true`, or the Startup shortcut they add. The tray icon shows it. Mute and pause really close the device.
+- **What is turned into text:** speech after a clear "Hey JARVIS", follow-ups, and since 2026-12-29 also short speech that weakly resembles the phrase, to check it. This happens on the laptop, is limited to six refused checks a minute before a stronger match is needed, and other speech is dropped without being shown, logged or stored.
+- **Speech can ask or cancel, never approve.** Where a confirmation is needed, `/confirm <id>` must be typed in the terminal or the JARVIS window, which use the same `AutomationController`. The window fills in nothing, extends no expiry and cannot be reached from a network.
+- **Live control** starts on in the real app since 2026-12-29, by the owner's choice (`[startup]` in `config/default.toml`), and everyday actions run without `/confirm`: approved apps, tabs, volume, approved websites and approved folders. They use the same single gate, checks and verification; only the typing is skipped.
+- **What this exposes:** anyone near the laptop, or a video that says "Hey JARVIS", can trigger everyday actions, and a misheard command runs at once. Creating, renaming or moving files, opening workspaces and opening notes still need a typed `/confirm <id>`. Nothing can delete files, run a shell, buy or send anything.
+- **Turning it off:** locking, sleep, "stop", the tray stop, Ctrl+Alt+J, `/control off` and exit. Unlocking turns it back on only if it was on through the owner's start-up setting. After a stop it stays off until `/control on` is typed.
+- **To confirm everything again:** set `run_everyday_actions = false` under `[startup]` in `config/local.toml`. `main.py --text` starts once with microphone, speech and control off.
+- **Late results are dropped.** Each request has a number; cancelling, muting or locking raises it, and older work can no longer speak or act.
+- **Audio** stays in short memory buffers. Only a detected request reaches Whisper, through a private temporary file that is deleted at once. No recording or transcript is kept or logged.
+- **Ollama** may be started by JARVIS, only for an AI question, only on this computer (loopback) and with its cloud features off. That copy ends with JARVIS. An Ollama that was already running is never closed.
+- **Ctrl+Alt+J** is a single registered shortcut, not a keyboard hook.
+- **Models** are checked against recorded checksums before loading and are never downloaded by JARVIS.
+
 ## Future risk categories
 | Tier | Examples | Phase 1 Status |
 | :--- | :--- | :--- |

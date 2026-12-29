@@ -2,6 +2,18 @@
 
 JARVIS Phase 1 is organized as a modular Python 3.12 package under `src/jarvis/` so each concern can be understood, tested, and replaced independently.
 
+## Hands-free flow (Phase 7)
+```
+speech/audio_stream.py  one microphone stream, 80 ms pieces, bounded queue
+        ▼
+runtime/manager.py      audio thread: wake phrase (speech/wake.py), speech start/end (speech/vad.py)
+        ▼               worker thread: one request at a time, numbered so late results are dropped
+speech/pipeline.py      Whisper, transcript check, then the same router, session and approval gate
+        ▼
+speech/tts/             spoken answer, then follow-up listening or standby
+```
+`runtime/state.py` holds the allowed state changes. `interfaces/background.py` joins the runtime with `tray.py` and the typed `control_window.py`. While hands-free is on, typed commands take turns with spoken ones on the worker thread; stop, cancel and mute never wait.
+
 ## High-level request flow
 
 ```

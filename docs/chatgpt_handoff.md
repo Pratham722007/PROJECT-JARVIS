@@ -7,7 +7,7 @@ This file tells another assistant what was done, what is proven, and what is not
 - CPU-only laptop (Intel i5-1335U, 16 GB RAM). No paid APIs, no cloud inference.
 - Local parts: Ollama with `qwen3.5:4b`, whisper.cpp (speech to text), Piper (speech output), pywinauto and pycaw (Windows control), Playwright using the installed Chrome or Edge.
 - Built by Antigravity up to an uncommitted Phase 6 draft on commit `e7fcf39`. Claude Code then took over, completed Phase 6 and repaired faults.
-- GUI, wake word, persistent memory and all other Phase 7+ work have not been started.
+- Phase 7 ("Hey JARVIS", background mode) was added after this summary; see [phase_7_report.md](phase_7_report.md). A larger GUI and persistent memory have not been started.
 
 ## Safety rules that must stay
 1. Live control is off at startup. The user types `/control on`, then `/confirm <number>` for every single action.

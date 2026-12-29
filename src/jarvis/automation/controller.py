@@ -1,7 +1,10 @@
 """Supervised Phase 5 session controller (always starts disarmed / simulation-only).
 
 Guarantees:
-- Cold start, config, CLI args, model output, and voice transcripts NEVER arm live control.
+- Model output and voice transcripts NEVER arm live control. Only a typed /control on or the
+  owner's own [startup] settings do, and those are applied by the real app only.
+- Actions the owner listed with `allow_without_confirmation` run at once through the same
+  single-use, revalidated dispatch. Everything else waits for a typed /confirm <id>.
 - `/simulate` is ALWAYS read-only even while armed.
 - One immutable pending ActionPlan at a time with short numeric request ID & 15s expiry.
 - Consumes each approval exactly once under a single execution lock (zero blind retries).
@@ -27,6 +30,15 @@ from jarvis.automation.results import ActionPlan, ActionStatus, ExecutionResult
 from jarvis.automation.targets import WindowIdentity
 from jarvis.automation.windows import RealWindowsAdapter, WindowsAdapterProtocol
 
+# Easily undone actions the owner may allow without a typed /confirm (never file changes).
+EVERYDAY_ACTIONS = frozenset({
+    "open_application", "focus_application", "previous_application",
+    "minimize_window", "maximize_window", "restore_window",
+    "next_tab", "previous_tab", "select_tab", "new_tab",
+    "volume_up", "volume_down", "mute_system", "unmute_system",
+    "navigate_search", "navigate_destination", "open_destination", "open_folder",
+})
+
 
 class AutomationController:
     """Session-scoped supervised desktop execution gate."""
@@ -51,6 +63,7 @@ class AutomationController:
         self._lock = threading.Lock()
         self._exec_lock = threading.Lock()
         self._armed = False  # ALWAYS starts disarmed (simulation default)
+        self._auto_actions: frozenset[str] = frozenset()
         self._generation = 0
         self._next_request_id = 1
         self._pending: ActionPlan | None = None
@@ -76,11 +89,22 @@ class AutomationController:
                 self._pending = None
             return self._pending
 
+    def allow_without_confirmation(self, actions: frozenset[str]) -> None:
+        """Owner's standing permission for some EVERYDAY_ACTIONS; anything else is ignored."""
+        with self._lock:
+            self._auto_actions = actions & EVERYDAY_ACTIONS
+
     def arm(self) -> str:
         """Explicit trusted interactive opt-in for this session only."""
         with self._lock:
             self._armed = True
             self._pending = None
+            auto = bool(self._auto_actions)
+        if auto:
+            return (
+                "Desktop control is on. Apps, tabs, volume, websites and folders run without "
+                "asking. File changes still need a typed /confirm <id>. /control off stops this."
+            )
         return (
             "Assisted control is on for this session. "
             "Every action still requires a typed /confirm <id> before it runs."
@@ -196,6 +220,7 @@ class AutomationController:
     def status_text(self) -> str:
         with self._lock:
             armed = self._armed
+            auto = bool(self._auto_actions)
             pinned = self._pinned_browser
             pending = self._pending
         if pending and self._clock() > pending.expires_at_mono:
@@ -203,6 +228,8 @@ class AutomationController:
                 self._pending = None
             pending = None
         mode = "ARMED (supervised /confirm required)" if armed else "SIMULATION ONLY"
+        if armed and auto:
+            mode = "ON (everyday actions run at once; file changes need /confirm)"
         tgt = pinned.label if pinned else "none"
         pend = (
             f"[{pending.request_id}] {pending.action} "
@@ -343,6 +370,16 @@ class AutomationController:
                     )
                 target_win = pinned
                 target_app = pinned.app_id
+            elif action in self._auto_actions:
+                target_win, why = self._browser_in_use()
+                if target_win is None:
+                    return ExecutionResult(
+                        status=ActionStatus.DENIED,
+                        action=action,
+                        message=why,
+                        error_code="no_browser_target",
+                    )
+                target_app = target_win.app_id
             else:
                 return ExecutionResult(
                     status=ActionStatus.DENIED,
@@ -493,6 +530,19 @@ class AutomationController:
             task=execute,
         )
 
+    def _browser_in_use(self) -> tuple[WindowIdentity | None, str]:
+        """The browser window in front, or the only one open. Never a guess between several."""
+        wins = [w for w in self._windows.list_windows() if w.app_id in SUPPORTED_BROWSER_IDS]
+        front = self._windows.get_foreground()
+        chosen = next((w for w in wins if w.hwnd == front), None)
+        if chosen is None and len(wins) == 1:
+            chosen = wins[0]
+        if chosen is not None:
+            return chosen, ""
+        if not wins:
+            return None, "No Chrome or Edge window is open."
+        return None, "Several browser windows are open. Click the one you mean, then ask again."
+
     def _store_plan(
         self,
         *,
@@ -529,6 +579,14 @@ class AutomationController:
             )
             self._pending = plan
             self._pending_task = task
+            run_now = action in self._auto_actions
+
+        if run_now:  # The owner's standing permission replaces only the typing.
+            result = self.confirm(req_id)
+            with self._lock:
+                if self._pending is plan:  # Another action was running; never run this later.
+                    self._pending = self._pending_task = None
+            return result
 
         effects_line = " ".join(side_effects)
         msg = (

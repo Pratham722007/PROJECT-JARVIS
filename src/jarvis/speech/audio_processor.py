@@ -133,6 +133,23 @@ def pcm16_bytes_to_float32(pcm_bytes: bytes) -> Any:
 _SPEECH_WINDOWS = 8  # 8 x 20 ms: longer than a key click, shorter than a spoken word.
 
 
+def raise_quiet_speech(mono_float32: Any, *, target: float = 0.03, max_gain: float = 8.0) -> Any:
+    """Bring quiet speech up to a normal level. Only for audio in which speech was detected.
+
+    The gain is one bounded factor for the whole clip, so near-silence stays too quiet to use.
+    """
+    np = _import_numpy()
+    arr = np.asarray(mono_float32, dtype=np.float32)
+    win = TARGET_SAMPLE_RATE_HZ // 50
+    count = arr.size // win
+    if count < _SPEECH_WINDOWS:
+        return arr
+    levels = np.sqrt(np.mean(arr[: count * win].reshape(count, win) ** 2, axis=1))
+    level = float(np.sort(levels)[-_SPEECH_WINDOWS])
+    gain = min(max_gain, target / max(level, 1e-6))
+    return arr if gain <= 1.0 else np.clip(arr * gain, -0.99, 0.99).astype(np.float32)
+
+
 def assess_audio_quality(
     mono_float32: Any,
     sample_rate_hz: int,

@@ -39,10 +39,11 @@ def setup_logging(
     effective_console = console_level or (
         "DEBUG" if logging_config.level == "DEBUG" else "WARNING"
     )
-    console_handler = logging.StreamHandler(sys.stderr)
-    console_handler.setLevel(getattr(logging, effective_console, logging.WARNING))
-    console_handler.setFormatter(formatter)
-    logger.addHandler(console_handler)
+    if sys.stderr is not None:  # Background mode has no console.
+        console_handler = logging.StreamHandler(sys.stderr)
+        console_handler.setLevel(getattr(logging, effective_console, logging.WARNING))
+        console_handler.setFormatter(formatter)
+        logger.addHandler(console_handler)
 
     if logging_config.log_to_file:
         try:

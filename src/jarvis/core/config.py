@@ -87,6 +87,7 @@ class OllamaConfig:
     connect_timeout_seconds: int = 5
     request_timeout_seconds: int = 120
     keep_alive: str = "2m"
+    auto_start: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,10 @@ class SpeechConfig:
     recognition_model: str = "base"
     model_path: str = "models/whisper/ggml-base.bin"
     engine_path: str = ""
+    # Used only when the language is English; other languages keep `model_path`.
+    english_model_path: str = "models/whisper/ggml-base.en.bin"
+    english_prompt: str = ""
+    fast_short_audio: bool = True
     language: str = "auto"
     device: str = "default"
     synthesis_engine: str = "windows"
@@ -130,7 +135,6 @@ class SpeechConfig:
     max_context: int = 0
     threads: int = 4
     temperature: float = 0.0
-    wake_word_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,6 +156,55 @@ class TTSConfig:
 
 
 @dataclass(frozen=True)
+class WakeWordConfig:
+    """Hands-free listening for "Hey JARVIS" (off until the owner starts it)."""
+
+    enabled: bool = False
+    keyword: str = "Hey JARVIS"
+    provider: str = "openwakeword"
+    model_dir: str = "models/wake"
+    threshold: float = 0.5
+    check_threshold: float = 0.02
+    cooldown_seconds: float = 2.0
+    acknowledgement: str = "spoken"
+    acknowledgement_text: str = "Yes, sir?"
+    acknowledgement_delay_ms: int = 700
+    verify_phrase: bool = True
+
+
+@dataclass(frozen=True)
+class ListeningConfig:
+    vad: str = "silero"
+    speech_threshold: float = 0.5
+    pre_roll_ms: int = 500
+    end_silence_ms: int = 800
+    initial_timeout_seconds: float = 7.0
+    max_command_seconds: float = 15.0
+
+
+@dataclass(frozen=True)
+class ConversationSessionConfig:
+    follow_up_enabled: bool = True
+    follow_up_timeout_seconds: float = 20.0
+    max_session_seconds: int = 600
+    max_turns: int = 20
+    reset_on_end: bool = True
+
+
+@dataclass(frozen=True)
+class InterruptionConfig:
+    voice_interrupt_enabled: bool = False
+    voice_interrupt_threshold: float = 0.8
+    stop_hotkey_enabled: bool = True
+
+
+@dataclass(frozen=True)
+class BackgroundConfig:
+    start_muted: bool = False
+    confirmation_timeout_seconds: int = 30
+
+
+@dataclass(frozen=True)
 class AutomationConfig:
     """Desktop automation controls; MUST remain disabled in Phase 1."""
 
@@ -159,6 +212,20 @@ class AutomationConfig:
     dry_run: bool = True
     allow_shell: bool = False
     require_confirmation: bool = True
+
+
+@dataclass(frozen=True)
+class StartupConfig:
+    """What the owner wants switched on when JARVIS starts.
+
+    Only the real terminal and background mode apply this. Tests, diagnostics and the
+    verification scripts always begin with everything off.
+    """
+
+    hands_free: bool = False
+    speak: bool = False
+    control: bool = False
+    run_everyday_actions: bool = False
 
 
 @dataclass(frozen=True)
@@ -187,6 +254,14 @@ class JarvisConfig:
     performance: PerformanceConfig = field(default_factory=PerformanceConfig)
     speech: SpeechConfig = field(default_factory=SpeechConfig)
     tts: TTSConfig = field(default_factory=TTSConfig)
+    wake_word: WakeWordConfig = field(default_factory=WakeWordConfig)
+    listening: ListeningConfig = field(default_factory=ListeningConfig)
+    conversation_session: ConversationSessionConfig = field(
+        default_factory=ConversationSessionConfig
+    )
+    interruption: InterruptionConfig = field(default_factory=InterruptionConfig)
+    background: BackgroundConfig = field(default_factory=BackgroundConfig)
+    startup: StartupConfig = field(default_factory=StartupConfig)
     automation: AutomationConfig = field(default_factory=AutomationConfig)
     privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
@@ -335,6 +410,103 @@ def _apply_env_overrides(raw: dict[str, Any], env: Mapping[str, str]) -> dict[st
     return _deep_merge(raw, overrides)
 
 
+def _build_hands_free(raw: dict[str, Any]) -> dict[str, Any]:
+    """Validate the Phase 7 sections. Missing sections keep safe defaults."""
+
+    def _table(name: str) -> Mapping[str, Any]:
+        section = raw.get(name, {})
+        if not isinstance(section, Mapping):
+            raise ConfigError(f"Section [{name}] must be a TOML table.")
+        return section
+
+    def _flag(sec: str, key: str, default: bool) -> bool:
+        return _require_bool(sec, key, _table(sec).get(key, default))
+
+    def _num(sec: str, key: str, default: float, low: float, high: float) -> float:
+        return _require_float(
+            sec, key, _table(sec).get(key, default), minimum=low, maximum=high
+        )
+
+    def _whole(sec: str, key: str, default: int, low: int, high: int) -> int:
+        return _require_int(sec, key, _table(sec).get(key, default), minimum=low, maximum=high)
+
+    def _choice(sec: str, key: str, default: str, allowed: set[str]) -> str:
+        value = _require_str(sec, key, _table(sec).get(key, default)).lower()
+        if value not in allowed:
+            raise ConfigError(f"[{sec}].{key} must be one of {sorted(allowed)}, got {value!r}.")
+        return value
+
+    wake = _table("wake_word")
+    keyword = _require_str("wake_word", "keyword", wake.get("keyword", "Hey JARVIS"))
+    if keyword.lower() != "hey jarvis":
+        # Renaming the setting would not change what the trained model listens for.
+        raise ConfigError('[wake_word].keyword must be "Hey JARVIS"; the model knows no other.')
+    model_dir = _require_str("wake_word", "model_dir", wake.get("model_dir", "models/wake"))
+    if any(ch in model_dir for ch in _UNSAFE_PATH_CHARS):
+        raise SecurityPolicyError("[wake_word].model_dir contains prohibited characters.")
+    return {
+        "wake_word": WakeWordConfig(
+            enabled=_flag("wake_word", "enabled", False),
+            keyword="Hey JARVIS",
+            provider=_choice("wake_word", "provider", "openwakeword", {"openwakeword"}),
+            model_dir=model_dir,
+            threshold=_num("wake_word", "threshold", 0.5, 0.1, 0.99),
+            check_threshold=_num("wake_word", "check_threshold", 0.02, 0.01, 0.99),
+            cooldown_seconds=_num("wake_word", "cooldown_seconds", 2.0, 0.0, 30.0),
+            acknowledgement=_choice(
+                "wake_word", "acknowledgement", "spoken", {"spoken", "sound", "silent"}
+            ),
+            acknowledgement_text=_require_str(
+                "wake_word", "acknowledgement_text", wake.get("acknowledgement_text", "Yes, sir?")
+            )[:80],
+            acknowledgement_delay_ms=_whole(
+                "wake_word", "acknowledgement_delay_ms", 700, 300, 3000
+            ),
+            verify_phrase=_flag("wake_word", "verify_phrase", True),
+        ),
+        "listening": ListeningConfig(
+            vad=_choice("listening", "vad", "silero", {"silero", "energy"}),
+            speech_threshold=_num("listening", "speech_threshold", 0.5, 0.1, 0.95),
+            pre_roll_ms=_whole("listening", "pre_roll_ms", 500, 80, 2000),
+            end_silence_ms=_whole("listening", "end_silence_ms", 800, 300, 3000),
+            initial_timeout_seconds=_num(
+                "listening", "initial_timeout_seconds", 7.0, 2.0, 30.0
+            ),
+            max_command_seconds=_num("listening", "max_command_seconds", 15.0, 3.0, 28.0),
+        ),
+        "conversation_session": ConversationSessionConfig(
+            follow_up_enabled=_flag("conversation_session", "follow_up_enabled", True),
+            follow_up_timeout_seconds=_num(
+                "conversation_session", "follow_up_timeout_seconds", 20.0, 3.0, 120.0
+            ),
+            max_session_seconds=_whole(
+                "conversation_session", "max_session_seconds", 600, 30, 7200
+            ),
+            max_turns=_whole("conversation_session", "max_turns", 20, 1, 200),
+            reset_on_end=_flag("conversation_session", "reset_on_end", True),
+        ),
+        "interruption": InterruptionConfig(
+            voice_interrupt_enabled=_flag("interruption", "voice_interrupt_enabled", False),
+            voice_interrupt_threshold=_num(
+                "interruption", "voice_interrupt_threshold", 0.8, 0.3, 0.99
+            ),
+            stop_hotkey_enabled=_flag("interruption", "stop_hotkey_enabled", True),
+        ),
+        "background": BackgroundConfig(
+            start_muted=_flag("background", "start_muted", False),
+            confirmation_timeout_seconds=_whole(
+                "background", "confirmation_timeout_seconds", 30, 10, 60
+            ),
+        ),
+        "startup": StartupConfig(
+            hands_free=_flag("startup", "hands_free", False),
+            speak=_flag("startup", "speak", False),
+            control=_flag("startup", "control", False),
+            run_everyday_actions=_flag("startup", "run_everyday_actions", False),
+        ),
+    }
+
+
 def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig:
     app_raw = raw.get("application", {})
     ollama_raw = raw.get("ollama", {})
@@ -400,6 +572,7 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
             minimum=5, maximum=600,
         ),
         keep_alive=_require_str("ollama", "keep_alive", ollama_raw.get("keep_alive", "2m")),
+        auto_start=_require_bool("ollama", "auto_start", ollama_raw.get("auto_start", False)),
     )
 
     mem_monitor = _require_int(
@@ -493,6 +666,14 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
     if engine_path and any(ch in engine_path for ch in _UNSAFE_PATH_CHARS):
         raise SecurityPolicyError("[speech].engine_path contains prohibited characters.")
 
+    english_model = _require_str(
+        "speech", "english_model_path",
+        speech_raw.get("english_model_path", "models/whisper/ggml-base.en.bin"),
+        allow_empty=True,
+    )
+    if english_model and any(ch in english_model for ch in _UNSAFE_PATH_CHARS):
+        raise SecurityPolicyError("[speech].english_model_path contains prohibited characters.")
+
     min_rec_ms = _require_int(
         "speech", "min_recording_ms", speech_raw.get("min_recording_ms", 250),
         minimum=50, maximum=5000,
@@ -516,6 +697,13 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         ),
         model_path=model_path,
         engine_path=engine_path,
+        english_model_path=english_model,
+        english_prompt=_require_str(
+            "speech", "english_prompt", speech_raw.get("english_prompt", ""), allow_empty=True
+        )[:400],
+        fast_short_audio=_require_bool(
+            "speech", "fast_short_audio", speech_raw.get("fast_short_audio", True)
+        ),
         language=language,
         device=_require_str("speech", "device", speech_raw.get("device", "default")),
         synthesis_engine=_require_str(
@@ -562,9 +750,6 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         ),
         temperature=_require_float(
             "speech", "temperature", speech_raw.get("temperature", 0.0), minimum=0.0, maximum=1.0
-        ),
-        wake_word_enabled=_require_bool(
-            "speech", "wake_word_enabled", speech_raw.get("wake_word_enabled", False)
         ),
     )
 
@@ -700,6 +885,7 @@ def _validate_and_build(raw: dict[str, Any], project_root: Path) -> JarvisConfig
         privacy=privacy_cfg,
         logging=log_cfg,
         project_root=project_root,
+        **_build_hands_free(raw),
     )
 
 

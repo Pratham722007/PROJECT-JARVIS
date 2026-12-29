@@ -1,6 +1,6 @@
 # Project JARVIS: free local voice assistant research
 
-Status (2026-12-28): a working local assistant with typed and push-to-talk use, implemented through Phase 6. Some live desktop checks still need the owner at the keyboard; see [docs/phase_6_report.md](docs/phase_6_report.md). The research below predates the implementation and is kept for reference. It collects free-to-read references and a practical path for a Windows voice assistant that answers questions, switches apps or tabs, and carries out bounded tasks in applications.
+Status (2026-12-28): a working local assistant with typed, push-to-talk and hands-free "Hey JARVIS" use, implemented through Phase 7. Checks with the owner's own voice and some browser tab checks are still open; see [docs/phase_7_report.md](docs/phase_7_report.md). The research below predates the implementation and is kept for reference. It collects free-to-read references and a practical path for a Windows voice assistant that answers questions, switches apps or tabs, and carries out bounded tasks in applications.
 
 ## Goal and constraints
 
@@ -111,7 +111,22 @@ Microphone capture, push-to-talk audio, Whisper/Piper installation, spoken outpu
 - [docs/phase_4_report.md](docs/phase_4_report.md) — Phase 4 local Piper British English TTS architecture, verification matrix & approval request
 - [docs/phase_5_report.md](docs/phase_5_report.md) — Phase 5 controlled Windows desktop automation, approval flow, support matrix & live test guide (updated for Phase 5.1 `--mode live-suite`)
 - [docs/phase_6_report.md](docs/phase_6_report.md) — Phase 6 browser registry, scoped file skills, app capabilities, multi-step plans, routines & support matrix
+- [docs/phase_7_report.md](docs/phase_7_report.md) — Phase 7 status, measurements, limits and open checks
+- [docs/wake_word.md](docs/wake_word.md) — using "Hey JARVIS", how it decides, settings and model licence
+- [docs/background_mode.md](docs/background_mode.md) — tray icon, typed confirmation window, locking, Start with Windows
+- [docs/phase_7_testing.md](docs/phase_7_testing.md) — the guided test and every test mode
 - [docs/chatgpt_handoff.md](docs/chatgpt_handoff.md) — short handoff summary: work done, evidence, and open items
+
+### Hands-free "Hey JARVIS" (Phase 7)
+Double-click `start_jarvis_background.bat`, or use the terminal:
+```powershell
+.\run_jarvis.bat
+```
+It starts listening, speaking and with desktop control on. Everyday actions run at once; file changes ask for `/confirm`. Add `--text` for typing only.
+Say "Hey JARVIS", wait for "Yes, sir?", then ask. Test it with your own voice:
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_phase7.py --mode live-suite
+```
 
 ### Phase 6 verification runner
 ```powershell

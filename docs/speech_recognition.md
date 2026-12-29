@@ -45,7 +45,7 @@ Get-FileHash .\models\whisper\ggml-base.bin -Algorithm SHA256
 - **Safety limits:** `min_recording_ms = 250`, `max_recording_seconds = 15` (timed-out recordings are **not** silently routed).
 
 ## 4. Language & Privacy
-- Languages supported via `/language`: `auto` (default), `en` (English), `hi` (Hindi). Transcription only (not translation). Hinglish is evaluated empirically without claiming a dedicated language code.
+- Languages supported via `/language`: `en` (default since Phase 7; uses the faster English-only model), `auto`, `hi` (Hindi). `auto` and `hi` use the multilingual model. Transcription only (not translation). Hinglish is evaluated empirically without claiming a dedicated language code.
 - **No recordings retained:** Audio lives in memory; if `whisper.cpp` needs a WAV file, a unique private temp file is created with closed handles and deleted (along with `.json`/`.txt` sidecars) in `finally`.
 - **No transcript logging:** Debug logs never include recognized speech.
 - **No cloud fallback:** Missing engine, missing model, offline Ollama, or low RAM all degrade cleanly back to text mode.

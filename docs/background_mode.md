@@ -1,0 +1,49 @@
+# Background mode
+
+Double-click `start_jarvis_background.bat`, or run:
+```powershell
+.\.venv\Scripts\pythonw.exe main.py --background
+```
+Add `--muted` to start with the microphone closed. Only one JARVIS can listen at a time.
+
+## The tray icon
+The symbol, colour and tooltip change with the state. If the microphone is open, the tooltip says so. Windows may hide new icons behind the `^` arrow; drag it out to keep it visible.
+
+| Symbol | Meaning |
+| :--- | :--- |
+| Gold ring, small dot | Microphone on, waiting for "Hey JARVIS" |
+| Green disc | Listening to you |
+| Blue dots | Working or thinking |
+| Gold bars | Speaking |
+| Gold `!` | Waiting for your typed confirmation |
+| Grey, two bars or a slash | Paused or muted: microphone closed |
+| Red `!` | Problem; it retries by itself |
+
+Click it for the JARVIS window. Right-click for: listen now, stop speaking, cancel, stop everything, pause, mute, status, Start with Windows, exit. **Ctrl+Alt+J** stops everything.
+
+## What runs at once and what asks
+Control is on when JARVIS starts. Opening and switching approved apps, tabs, volume, approved websites and approved folders run as soon as you say them.
+
+Creating, renaming or moving files, opening a workspace and opening a note still ask:
+1. The window opens and shows the action, its number and the seconds left (30).
+2. Type `/confirm <number>` and press Enter.
+
+No spoken word can confirm. The window's text is kept in memory only and is cleared when Windows locks.
+
+To be asked every time again, put this in `config/local.toml`:
+```toml
+[startup]
+run_everyday_actions = false
+```
+
+## Locking and sleep
+When Windows locks or sleeps, JARVIS closes the microphone, stops talking, drops waiting actions and turns live control off. After unlocking it listens again only if it was listening before. Control comes back if it was on when you locked. After "stop" or Ctrl+Alt+J it stays off until you type `/control on`.
+
+## Start with Windows
+Off by default. The tray menu adds or removes one shortcut in your own Startup folder, which also appears in Task Manager > Startup apps. No registry change, service or administrator rights.
+
+## If something goes wrong
+- **Microphone unplugged or changed:** it retries after 2, 5, 15, then every 30 seconds, and follows a new Windows default microphone.
+- **Little free memory:** listening, time, battery, sums and commands still work. AI questions get a short spoken explanation. An AI conversation needs about 3 GiB; if less than 2 GiB is free when it ends, JARVIS unloads the AI model, so the next AI question starts slowly.
+- **A crash:** Windows frees the single-copy lock, so you can start it again.
+- Details without any conversation text are in `logs/jarvis.log`.

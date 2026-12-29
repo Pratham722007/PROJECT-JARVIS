@@ -117,6 +117,16 @@ def read_battery_status() -> str:
     return f"Battery is at {pct}% ({plug})."
 
 
+def default_microphone_id() -> str:
+    """Windows' id of the current default microphone, or "" when unknown."""
+    try:
+        from pycaw.pycaw import AudioUtilities
+
+        return str(AudioUtilities.GetMicrophone().GetId())
+    except Exception:
+        return ""
+
+
 def read_microphone_setting() -> str:
     """Describe the Windows microphone level and mute state (never records or changes it)."""
     try:

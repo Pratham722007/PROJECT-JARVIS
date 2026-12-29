@@ -2,6 +2,40 @@
 
 All notable changes to PROJECT JARVIS will be documented in this file.
 
+## [0.7.0-dev] - 2026-12-28 (Phase 7 "Hey JARVIS" & Background Mode)
+
+### Changed by the owner on 2026-12-29
+- JARVIS starts with "Hey JARVIS", spoken answers and desktop control on (`[startup]`). `main.py --text` starts with all of it off.
+- Everyday actions (approved apps, tabs, volume, websites, folders) run without `/confirm`. File changes, workspaces and notes still need it.
+- Tab commands use the browser window in front, or the only one open.
+- Unlocking Windows restores control if it was on through the start-up settings.
+
+### Fixed after the owner's first real use (2026-12-29)
+- "Hey JARVIS" was not heard: the wake model scored most of the owner's calls far below its limit. It now listens at three speaking speeds, and weak matches are confirmed by speech recognition before JARVIS reacts (`[wake_word] check_threshold`).
+- Sound that arrives during that check is no longer lost, so "Hey JARVIS", a short pause and a request works.
+- Quiet speech is raised by a bounded amount instead of being refused as too quiet.
+- `/wake status` shows how loud the last 10 seconds were and the best match.
+- The guided wake test judges a call the way the program does, and counts soft calls as attempts.
+
+### Added
+- Hands-free listening for "Hey JARVIS" (`speech/wake.py`, `vad.py`, `audio_stream.py`, `runtime/`) with a second check on the transcript, spoken "Yes, sir?", 20-second follow-ups and end phrases.
+- Background mode with tray icon, typed confirmation window, Ctrl+Alt+J stop, lock and sleep handling, single copy, and an optional Start with Windows shortcut (off by default).
+- `main.py --wake`, `--background`, `--muted`, `--wake-test`; `/wake`, `/listening`, `/session`, `/mic mute|unmute`, `/resources`, `/diagnostics`.
+- `scripts/verify_phase7.py` with one guided live command; `start_jarvis_background.bat`; `config/hands_free.example.toml`.
+- Docs: `phase_7_report.md`, `wake_word.md`, `background_mode.md`, `phase_7_testing.md`.
+
+### Changed
+- English speech now uses the Whisper Base English model, a shorter audio window and a command hint. `[speech] language` defaults to `en` instead of `auto`; use `/language auto` for Hindi.
+- `[speech] wake_word_enabled` was removed; use `[wake_word] enabled`.
+- The voice model is released when idle. Qwen is released after a spoken conversation if less than 2 GiB is free.
+- "Hey JARVIS" at the start of a typed or `/listen` request is now ignored, so time, sums and similar requests no longer go to the AI by mistake. "Hey JARVIS" alone gets a reply without the AI (found by the owner on 2026-12-29).
+- JARVIS starts the local Ollama server when an AI question needs it (`[ollama] auto_start`, on by the owner's choice) and closes only the copy it started, also after a crash. It is not started when memory is too low for the model, nor by diagnostics or tests.
+- The message shown when Ollama cannot be started says how to start it.
+- The 12-phrase voice benchmark no longer gives Whisper any hint.
+
+### Not verified yet
+- Everything that needs the owner's voice, microphone or speakers, and the browser tab checks `B03`–`B10`.
+
 ## [0.6.0-dev] - 2026-12-28 (Phase 6 Browser, Scoped Files, Multi-Step Plans & Routines)
 
 ### Added

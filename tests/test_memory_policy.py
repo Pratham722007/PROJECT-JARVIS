@@ -129,7 +129,7 @@ def test_default_config_keeps_4_gib_and_new_speech_fields() -> None:
     assert cfg.performance.memory_warning_mb == 4096
     assert cfg.performance.min_warm_headroom_mb == 512
     assert cfg.performance.speech_min_available_mb == 768
-    assert cfg.speech.language == "auto"
+    assert cfg.speech.language == "en"  # Faster English model; "/language auto" still works.
     assert cfg.speech.max_recording_seconds == 15
     assert cfg.speech.min_recording_ms == 250
     assert cfg.speech.review_transcript is True

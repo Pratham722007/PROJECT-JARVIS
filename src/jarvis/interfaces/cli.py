@@ -11,17 +11,19 @@ import json
 import os
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from jarvis import __app_name__, __version__
+from jarvis.ai.ollama_client import server_manager_for
 from jarvis.core.assistant import JarvisAssistant
-from jarvis.core.config import JarvisConfig, load_config
+from jarvis.core.config import JarvisConfig, StartupConfig, load_config
 from jarvis.core.exceptions import JarvisError, OllamaError
 from jarvis.core.logging_config import get_logger, setup_logging
 from jarvis.diagnostics.health_check import format_report_text, report_to_dict, run_diagnostics
 from jarvis.diagnostics.resources import get_memory_snapshot
+from jarvis.runtime.phrases import strip_address
 
 logger = get_logger("interfaces.cli")
 
@@ -55,6 +57,13 @@ Phase 2 voice controls (opt-in; text mode is default):
   /speech-benchmark  Run offline speech-pipeline verification checks
   /cancel            Cancel pending voice or AI work
 
+Hands-free "Hey JARVIS" (opt-in; the microphone stays open while it is on):
+  /wake on|off|status      Start, stop or check listening for "Hey JARVIS"
+  /listen                  Listen now without saying "Hey JARVIS"
+  /mic mute|unmute         Close or reopen the microphone
+  /listening pause|resume  Pause or resume listening
+  /session status|end      Show or end the current spoken conversation
+
 Phase 4 speech output (opt-in local Piper British English JARVIS voice):
   /tts on            Enable local speech output for this session
   /tts off           Disable speech output, stop playback, release voice
@@ -68,7 +77,7 @@ Phase 4 speech output (opt-in local Piper British English JARVIS voice):
 
 Phase 5 supervised Windows controls (simulation is ALWAYS default on startup):
   /control status    Show mode, pinned browser, pending plan & expiry
-  /control on        Explicit typed opt-in to supervised control (this session only)
+  /control on        Allow desktop actions (on at start by your [startup] settings)
   /control off       Disarm immediately, clear pending actions, return to simulation
   /control apps      List approved locally installed app aliases
   /control target <chrome|edge|clear>  Pin or clear browser target for tab actions
@@ -128,6 +137,14 @@ class _CliSessionState:
         self._workflow: Any = None
         self._page: Any = None
         self.last_voice: Any = None  # Outcome of the latest /listen (memory only).
+        self.runtime: Any = None  # Hands-free runtime while it is on.
+        self._instance: Any = None  # Held while hands-free is on, so only one copy listens.
+        self.confirm_timeout_s = 15.0
+        self.show: Callable[[str], None] = print  # Where timer notices appear.
+        self.quiet = False  # True while Windows is locked: nothing is spoken.
+        self.control_by_default = False  # The owner's [startup] settings turned control on.
+        self.rearm_after_lock = False
+        assistant.notify = lambda message: self.show(f"JARVIS: {message}")
 
     def get_workflow(self) -> Any:
         if self._workflow is None:
@@ -154,7 +171,7 @@ class _CliSessionState:
         return self._page
 
     def say(self, text: str) -> None:
-        if text and self._tts is not None and self._tts.enabled:
+        if text and not self.quiet and self._tts is not None and self._tts.enabled:
             self._tts.speak_text(text)
 
     def cancel_plan(self) -> None:
@@ -165,18 +182,49 @@ class _CliSessionState:
 
     def cancel_all(self) -> str:
         """Drop every waiting approval and plan. Control mode, grants and timer are kept."""
+        if self._tts is not None:
+            self._tts.stop_playback()  # First, so speech ends at once.
+        if self.runtime is not None:
+            self.runtime.invalidate()
         self.assistant.cancel_active()
         if self._pipeline is not None and self._pipeline.state.value != "ANSWERING":
             self._pipeline.cancel()
         self.cancel_plan()
         if self._automation is not None:
             self._automation.cancel_pending()
-        if self._tts is not None:
-            self._tts.stop_playback()
         return "Cancelled any pending action, plan, voice, playback, or AI work."
+
+    def apply_startup(self) -> str:
+        """Switch on what the owner chose under [startup]. Called by the real app only."""
+        from jarvis.automation.controller import EVERYDAY_ACTIONS
+
+        wanted = self.config.startup
+        if wanted.speak:
+            status = self.get_tts().get_status()
+            if status is not None and status.ready:
+                self.get_tts().enable()
+        if wanted.run_everyday_actions:
+            self.get_automation().allow_without_confirmation(EVERYDAY_ACTIONS)
+        self.control_by_default = wanted.control
+        if self.quiet:  # Windows is locked right now.
+            self.rearm_after_lock = wanted.control
+            return ""
+        return self.get_automation().arm() if wanted.control else ""
+
+    def lock_control(self) -> None:
+        """Windows was locked: control goes off, and may return only as the owner's default."""
+        if self._automation is not None:
+            self.rearm_after_lock = self.control_by_default and self._automation.armed
+            self._automation.disarm()
+
+    def unlock_control(self) -> None:
+        if self.rearm_after_lock:
+            self.rearm_after_lock = False
+            self.get_automation().arm()
 
     def stop_all(self) -> str:
         """Emergency stop: cancel everything, turn live control off, withdraw all folders."""
+        self.rearm_after_lock = False
         self.cancel_all()
         if self._automation is not None:
             self._automation.disarm()
@@ -188,16 +236,18 @@ class _CliSessionState:
             self._page.close()
         return (
             "Stopped. Pending work is cancelled, live control is off, and approved folders "
-            "are withdrawn."
+            "are withdrawn. Type /control on to allow actions again."
         )
 
     def close(self) -> None:
         """Release everything this session owns before exit."""
+        self.stop_hands_free()
         if self._automation is not None:
             self._automation.forget_session()
         self.reset_phase6_session()
         self.disable_voice()
         self.shutdown_tts()
+        self.assistant.close()
 
     def get_file_service(self) -> Any:
         if self._file_service is None:
@@ -228,7 +278,7 @@ class _CliSessionState:
             from jarvis.planning.runner import FocusTimer
 
             def _finished(message: str) -> None:
-                print(f"\n\a[TIMER] {message}")
+                self.show(f"\n\a[TIMER] {message}")
                 self.say(message)
 
             self._timer = FocusTimer(on_finish=_finished)
@@ -249,7 +299,9 @@ class _CliSessionState:
             from jarvis.automation.controller import AutomationController
 
             # Always starts disarmed regardless of config or CLI flags.
-            self._automation = AutomationController()
+            self._automation = AutomationController(
+                confirmation_timeout_s=self.confirm_timeout_s
+            )
         return self._automation
 
     def get_tts(self) -> Any:
@@ -278,7 +330,7 @@ class _CliSessionState:
             from jarvis.speech.pipeline import VoicePipeline
 
             def _on_state(state: Any, note: str) -> None:
-                if note:
+                if note and self.runtime is None:
                     print(f"[{state.value}] {note}")
 
             self._pipeline = VoicePipeline(
@@ -289,6 +341,51 @@ class _CliSessionState:
             self._pipeline.language = self.language
         return self._pipeline
 
+    def start_hands_free(
+        self,
+        *,
+        muted: bool = False,
+        on_text: Callable[[str, str], None] | None = None,
+        **runtime_options: Any,
+    ) -> tuple[bool, str]:
+        """Turn on "Hey JARVIS", with spoken answers when the voice is ready."""
+        from jarvis.automation.audio import default_microphone_id
+        from jarvis.runtime.lifecycle import SingleInstance
+        from jarvis.runtime.manager import VoiceRuntime
+
+        if self.runtime is not None:
+            return True, "Hands-free listening is already on. See /wake status."
+        instance = SingleInstance()
+        if not instance.acquire():
+            return False, "JARVIS is already listening in another window or in the background."
+        if self._page is not None:
+            self._page.close()  # A page session belongs to the thread that opened it.
+        tts = self.get_tts()
+        status = tts.get_status()
+        if status is not None and status.ready:
+            tts.enable()
+
+        def _show(who: str, text: str) -> None:
+            print(f"\n{who}: {text}")
+
+        runtime = VoiceRuntime(
+            self, on_text=on_text or _show, default_device_fn=default_microphone_id,
+            **runtime_options,
+        )
+        ok, message = runtime.start(muted=muted)
+        if ok:
+            self._instance = instance
+        else:
+            instance.release()
+        return ok, message
+
+    def stop_hands_free(self) -> None:
+        if self.runtime is not None:
+            self.runtime.shutdown()
+        if self._instance is not None:
+            self._instance.release()
+            self._instance = None
+
     def disable_voice(self) -> None:
         self.voice_enabled = False
         if self._pipeline is not None:
@@ -296,7 +393,14 @@ class _CliSessionState:
             self._pipeline = None
 
 
-def _build_banner(config: JarvisConfig) -> str:
+def _build_banner(config: JarvisConfig, *, text_only: bool = False) -> str:
+    start = StartupConfig() if text_only else config.startup
+    if not start.control:
+        control = "Simulation only (until you type /control on)"
+    elif start.run_everyday_actions:
+        control = "On (file changes still need /confirm)"
+    else:
+        control = "On (every action needs /confirm)"
     return (
         f"{config.application.name} v{__version__}\n"
         "Local AI Assistant\n"
@@ -304,9 +408,11 @@ def _build_banner(config: JarvisConfig) -> str:
         "AI Engine      : Ollama\n"
         f"Language Model : {config.ollama.model}\n"
         "Inference      : Local\n"
-        "Automation     : Simulation only (until you type /control on)\n"
-        "Voice Input    : Opt-in (/voice — text mode active)\n"
-        f"Voice Output   : {'Enabled' if config.tts.enabled else 'Opt-in (/tts on)'}\n"
+        f"Automation     : {control}\n"
+        "Voice Input    : "
+        f"{'Hey JARVIS' if start.hands_free else 'Opt-in (/voice — text mode active)'}\n"
+        "Voice Output   : "
+        f"{'Enabled' if start.speak or config.tts.enabled else 'Opt-in (/tts on)'}\n"
         "\n"
         "Type /help to view available commands.\n"
     )
@@ -942,6 +1048,7 @@ def _route_through_automation(
 
     Returns (handled, display_text, spoken_text).
     """
+    text = strip_address(text) or text
     decision = session.assistant.router.route(text)
     if decision.intent.value in {"stop", "cancel"}:
         if force_simulate:
@@ -1140,6 +1247,35 @@ def _handle_tts_command(args: list[str], session: _CliSessionState) -> str:
     return f"Unknown /tts subcommand {sub!r}. Type /help."
 
 
+def _handle_hands_free_command(cmd: str, args: list[str], session: _CliSessionState) -> str:
+    """Typed controls for hands-free listening."""
+    sub = args[0].lower() if args else "status"
+    runtime = session.runtime
+    if cmd == "/wake" and sub == "on":
+        return session.start_hands_free()[1]
+    if runtime is None:
+        return "Hands-free listening is off. Type /wake on to start it."
+    if cmd == "/wake" and sub == "off":
+        session.stop_hands_free()
+        return "Hands-free listening is off and the microphone is closed."
+    actions: dict[tuple[str, str], Any] = {
+        ("/wake", "status"): runtime.status_text,
+        ("/session", "status"): runtime.status_text,
+        ("/session", "end"): runtime.end_conversation,
+        ("/listening", "pause"): runtime.pause,
+        ("/listening", "resume"): runtime.resume,
+        ("/mic", "mute"): runtime.mute,
+        ("/mic", "unmute"): runtime.resume,
+    }
+    action = actions.get((cmd, sub))
+    if action is None:
+        return (
+            "Usage: /wake on|off|status, /listening pause|resume, /mic mute|unmute, "
+            "/session status|end"
+        )
+    return str(action())
+
+
 def _handle_slash_command(
     raw_cmd: str,
     assistant: JarvisAssistant,
@@ -1163,12 +1299,12 @@ def _handle_slash_command(
         auto = active_session._automation
         mode = "ON (each action needs /confirm)" if auto is not None and auto.armed else "off"
         return False, f"{assistant.status_summary()}\nLive control now: {mode}"
-    if cmd == "/doctor":
+    if cmd in {"/doctor", "/diagnostics"}:
         checks = run_diagnostics(config, ai_provider=assistant.ai)
         return False, format_report_text(checks)
     if cmd == "/models":
         return False, _format_models(assistant)
-    if cmd == "/memory":
+    if cmd in {"/memory", "/resources"}:
         return False, _format_memory(config)
     if cmd == "/config":
         return False, json.dumps(config.to_safe_dict(), indent=2)
@@ -1225,7 +1361,7 @@ def _handle_slash_command(
     if cmd == "/text":
         active_session.disable_voice()
         return False, "Switched to keyboard-only text mode. Voice resources released."
-    if cmd == "/mic":
+    if cmd == "/mic" and not args:
         from jarvis.speech.microphone import (
             format_device_list,
             is_sounddevice_available,
@@ -1262,6 +1398,8 @@ def _handle_slash_command(
     if cmd == "/speech-benchmark":
         return False, _run_offline_speech_benchmark(config)
     if cmd == "/listen":
+        if active_session.runtime is not None:
+            return False, active_session.runtime.listen_now()
         return False, _run_interactive_listen(active_session)
     if cmd == "/cancel":
         return False, active_session.cancel_all()
@@ -1283,13 +1421,22 @@ def _handle_slash_command(
     if cmd == "/confirm":
         if len(args) != 1 or not args[0].isdigit():
             return False, "Usage: /confirm <numeric_id>"
-        res = active_session.get_automation().confirm(int(args[0]))
-        follow = active_session.get_workflow().after_confirm(res)
-        if follow is None:
-            active_session.say(res.speech_text)
-            return False, res.message
-        active_session.say(follow.speech_text)
-        return False, f"{res.message}\n{follow.text}"
+        runtime = active_session.runtime
+        if runtime is not None:
+            runtime.confirm_started()
+        try:
+            res = active_session.get_automation().confirm(int(args[0]))
+            follow = active_session.get_workflow().after_confirm(res)
+            if follow is None:
+                active_session.say(res.speech_text)
+                return False, res.message
+            active_session.say(follow.speech_text)
+            return False, f"{res.message}\n{follow.text}"
+        finally:
+            if runtime is not None:
+                runtime.confirm_finished()
+    if cmd in {"/wake", "/listening", "/session"} or (cmd == "/mic" and args):
+        return False, _handle_hands_free_command(cmd, args, active_session)
     if cmd == "/tts":
         return False, _handle_tts_command(args, active_session)
     if cmd == "/permissions":
@@ -1426,6 +1573,26 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Run the quick deterministic router benchmark and exit.",
     )
     parser.add_argument(
+        "--wake", action="store_true",
+        help='Start this terminal with "Hey JARVIS" listening on.',
+    )
+    parser.add_argument(
+        "--background", action="store_true",
+        help='Run "Hey JARVIS" with a tray icon and no terminal prompt.',
+    )
+    parser.add_argument(
+        "--wake-test", action="store_true",
+        help='Short guided check of "Hey JARVIS" with your microphone (asks before starting).',
+    )
+    parser.add_argument(
+        "--muted", action="store_true",
+        help="Start with the microphone closed.",
+    )
+    parser.add_argument(
+        "--text", action="store_true",
+        help="Start with typing only: no microphone, no speech, desktop control off.",
+    )
+    parser.add_argument(
         "--config",
         type=Path,
         metavar="PATH",
@@ -1434,14 +1601,106 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run_repl(assistant: JarvisAssistant, config: JarvisConfig) -> int:
+def _answer_typed(text: str, session: _CliSessionState, write: Callable[[str], None]) -> None:
+    """Answer one typed request: actions and local tools first, then the language model."""
+    assistant = session.assistant
+    # Check Phase 5 controlled desktop actions & read-only battery first (zero LLM).
+    handled, shown, spoken = _route_through_automation(text, session, source="typed")
+    if handled:
+        write(f"JARVIS: {shown}\n")
+        session.say(spoken)
+        return
+
+    streamed = False
+    tts = session._tts if (session._tts is not None and session._tts.enabled) else None
+    gen, req = tts.begin_turn() if tts is not None else (0, 0)
+
+    def _on_token(token: str) -> None:
+        nonlocal streamed
+        write(token if streamed else f"JARVIS: {token}")
+        streamed = True
+        if tts is not None:
+            tts.feed_token(token, generation=gen, request_id=req)
+
+    try:
+        reply = assistant.handle_input(text, on_token=_on_token)
+    except KeyboardInterrupt:
+        assistant.cancel_active()
+        if tts is not None:
+            tts.stop_playback()
+        write("\nJARVIS: Operation cancelled.\n" if streamed else "JARVIS: Operation cancelled.\n")
+        return
+
+    if streamed:
+        write("\n")
+        if tts is not None and reply.error is None:
+            tts.flush_turn(generation=gen, request_id=req)
+        return
+    write(f"JARVIS: {reply.text}\n")
+    # Speak local utilities and simulations without replaying streamed replies.
+    if tts is not None and reply.error is None and reply.mode in {
+        "utility", "simulation", "clarification", "chat",
+    }:
+        tts.speak_text(reply.text)
+
+
+_IMMEDIATE = {
+    "/stop", "/cancel", "/exit", "/quit", "/mic", "/listening", "/listen", "/wake", "/session"
+}
+
+
+def is_immediate(text: str, session: _CliSessionState) -> bool:
+    """Stop, cancel and microphone controls never wait behind other work."""
+    if text.startswith("/"):
+        return text.split()[0].lower() in _IMMEDIATE
+    return session.assistant.router.route(text).intent.value in {"stop", "cancel"}
+
+
+def handle_typed(text: str, session: _CliSessionState, write: Callable[[str], None]) -> bool:
+    """Handle one typed line in the terminal or the JARVIS window. True means exit."""
+
+    def _run() -> bool:
+        if not text.startswith("/"):
+            _answer_typed(text, session, write)
+            return False
+        try:
+            leave, message = _handle_slash_command(
+                text, session.assistant, session.config, session
+            )
+        except KeyboardInterrupt:
+            leave, message = False, session.cancel_all()
+        if message:
+            write(f"JARVIS: {message}\n")
+        return leave
+
+    if session.runtime is None or is_immediate(text, session):
+        return _run()
+    # While hands-free is on, spoken and typed work take turns on one thread.
+    return bool(session.runtime.run_typed(_run, urgent=text.lower().startswith("/confirm")))
+
+
+def _write_terminal(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def _run_repl(
+    assistant: JarvisAssistant, config: JarvisConfig, *, wake: bool = False, muted: bool = False,
+    text_only: bool = False,
+) -> int:
     session = _CliSessionState(config, assistant)
-    print(_build_banner(config))
+    print(_build_banner(config, text_only=text_only))
+    if not text_only:
+        wake = wake or config.startup.hands_free
+        if note := session.apply_startup():
+            print(f"JARVIS: {note}")
     if config.tts.enabled:
         tts_status = session.get_tts().get_status()
         if tts_status is None or not tts_status.ready:
             session.get_tts().enabled = False
             print("JARVIS: Speech is set to on, but the voice is not ready. See /tts status.")
+    if wake or config.wake_word.enabled:
+        print(f"JARVIS: {session.start_hands_free(muted=muted)[1]}")
     while True:
         try:
             user_input = input("You: ")
@@ -1454,75 +1713,8 @@ def _run_repl(assistant: JarvisAssistant, config: JarvisConfig) -> int:
         if not stripped:
             continue
 
-        if stripped.startswith("/"):
-            try:
-                should_exit, message = _handle_slash_command(
-                    stripped, assistant, config, session
-                )
-            except KeyboardInterrupt:
-                should_exit, message = False, session.cancel_all()
-            if message:
-                print(f"JARVIS: {message}")
-            if should_exit:
-                return 0
-            continue
-
-        # Check Phase 5 controlled desktop actions & read-only battery first (zero LLM).
-        handled_auto, disp_auto, spk_auto = _route_through_automation(
-            stripped, session, source="typed"
-        )
-        if handled_auto:
-            print(f"JARVIS: {disp_auto}")
-            session.say(spk_auto)
-            continue
-
-        streamed_any = False
-        tts = session._tts if (session._tts is not None and session._tts.enabled) else None
-        tts_gen = 0
-        tts_req = 0
-        if tts is not None:
-            tts_gen, tts_req = tts.begin_turn()
-
-        def _on_token(
-            token: str,
-            _tts: Any = tts,
-            _gen: int = tts_gen,
-            _req: int = tts_req,
-        ) -> None:
-            nonlocal streamed_any
-            if not streamed_any:
-                sys.stdout.write("JARVIS: ")
-                streamed_any = True
-            sys.stdout.write(token)
-            sys.stdout.flush()
-            if _tts is not None:
-                _tts.feed_token(token, generation=_gen, request_id=_req)
-
-        try:
-            reply = assistant.handle_input(stripped, on_token=_on_token)
-        except KeyboardInterrupt:
-            assistant.cancel_active()
-            if tts is not None:
-                tts.stop_playback()
-            if streamed_any:
-                print()
-            print("JARVIS: Operation cancelled.")
-            continue
-
-        if streamed_any:
-            print()
-            if tts is not None and reply.error is None:
-                tts.flush_turn(generation=tts_gen, request_id=tts_req)
-        else:
-            print(f"JARVIS: {reply.text}")
-            # Speak local utilities and simulations without replaying streamed replies.
-            if tts is not None and reply.error is None and reply.mode in {
-                "utility",
-                "simulation",
-                "clarification",
-                "chat",
-            }:
-                tts.speak_text(reply.text)
+        if handle_typed(stripped, session, _write_terminal):
+            return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1543,7 +1735,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     setup_logging(config.logging, config.logs_dir)
     logger.info("Starting %s v%s.", config.application.name, __version__)
 
-    assistant = JarvisAssistant(config)
+    assistant = JarvisAssistant(config, server=server_manager_for(config.ollama))
 
     try:
         if args.doctor:
@@ -1595,7 +1787,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(reply.text)
             return 0 if reply.error is None else 1
 
-        return _run_repl(assistant, config)
+        if args.wake_test:
+            import subprocess
+
+            script = config.project_root / "scripts" / "verify_phase7.py"
+            return subprocess.run(
+                [sys.executable, str(script), "--mode", "wake", "--quick"], check=False
+            ).returncode
+        if args.background:
+            from jarvis.interfaces.background import run_background
+
+            return run_background(config, muted=args.muted)
+        return _run_repl(
+            assistant, config, wake=args.wake, muted=args.muted, text_only=args.text
+        )
     except KeyboardInterrupt:
         assistant.cancel_active()
         print("\nInterrupted.", file=sys.stderr)
@@ -1605,3 +1810,5 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
+    finally:
+        assistant.close()

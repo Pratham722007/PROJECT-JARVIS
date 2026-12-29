@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -30,6 +31,11 @@ logger = get_logger("speech.whisper")
 
 # Minimum plausible ggml model file size (1 MiB) to catch empty/truncated downloads.
 _MIN_MODEL_BYTES = 1024 * 1024
+_SOUND_TAGS_RE = re.compile(r"(?:\s*(?:\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪)[\s.]*)+")
+# Whisper normally processes 30 s (1500 steps) however short the clip is. 768 steps cover 15.4 s.
+_SHORT_AUDIO_S = 13.0
+_SHORT_AUDIO_CONTEXT = 768
+_PROMPT_CONTEXT = 64  # Room for the example words; 0 would silently discard them.
 _ENGINE_BINARY_NAMES = ("whisper-cli.exe", "whisper-cli")
 
 
@@ -128,10 +134,8 @@ def _parse_whisper_json_output(json_path: Path) -> tuple[str | None, str | None]
 
 def _clean_whisper_text(raw: str) -> str:
     cleaned = " ".join(raw.strip().split())
-    # Drop pure non-speech placeholder tags commonly emitted on silence.
-    if cleaned.lower() in {"[blank_audio]", "(blank audio)", "[silence]", "[music]"}:
-        return ""
-    return cleaned
+    # Whisper describes sounds that are not speech in brackets, e.g. [BLANK_AUDIO], (wind blowing).
+    return "" if _SOUND_TAGS_RE.fullmatch(cleaned) else cleaned
 
 
 class WhisperCppEngine(Transcriber):
@@ -190,6 +194,14 @@ class WhisperCppEngine(Transcriber):
             detail=detail,
         )
 
+    def _model_for(self, language: str) -> tuple[Path, bool]:
+        """Return (model, is the English-only one). Falls back to the main model."""
+        main = resolve_model_path(self.project_root, self.speech_config.model_path)
+        if language != "en" or not self.speech_config.english_model_path:
+            return main, False
+        english = resolve_model_path(self.project_root, self.speech_config.english_model_path)
+        return (english, True) if validate_model_file(english)[0] else (main, False)
+
     def _build_args(
         self,
         exe_path: Path,
@@ -197,7 +209,11 @@ class WhisperCppEngine(Transcriber):
         wav_path: Path,
         output_prefix: Path,
         language: str,
+        duration_s: float = 0.0,
     ) -> list[str]:
+        cfg = self.speech_config
+        prompt = (cfg.english_prompt if language == "en" else "") or cfg.initial_prompt
+        prompt = prompt.strip()
         args = [
             str(exe_path),
             "-m",
@@ -209,7 +225,7 @@ class WhisperCppEngine(Transcriber):
             "-t",
             str(self.speech_config.threads),
             "-mc",
-            str(self.speech_config.max_context),
+            str(_PROMPT_CONTEXT if prompt else self.speech_config.max_context),
             "-bs",
             str(self.speech_config.beam_size),
             "-bo",
@@ -222,9 +238,10 @@ class WhisperCppEngine(Transcriber):
             "-of",
             str(output_prefix),
         ]
-        prompt = self.speech_config.initial_prompt.strip()
         if prompt:
             args.extend(["--prompt", prompt])
+        if cfg.fast_short_audio and 0.0 < duration_s <= _SHORT_AUDIO_S:
+            args.extend(["-ac", str(_SHORT_AUDIO_CONTEXT)])
         return args
 
     def _run_whisper(
@@ -254,7 +271,7 @@ class WhisperCppEngine(Transcriber):
             )
 
         exe_path = Path(status.executable_path)
-        model_path = Path(status.model_path)
+        model_path, _ = self._model_for(selected_lang)
         out_dir = Path(tempfile.mkdtemp(prefix="jarvis_wout_"))
         output_prefix = out_dir / "transcript"
         json_path = Path(f"{output_prefix}.json")
@@ -264,7 +281,9 @@ class WhisperCppEngine(Transcriber):
         proc: Any = None
 
         try:
-            args = self._build_args(exe_path, model_path, wav_path, output_prefix, selected_lang)
+            args = self._build_args(
+                exe_path, model_path, wav_path, output_prefix, selected_lang, duration_s
+            )
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             proc = self._popen_factory(
                 args,

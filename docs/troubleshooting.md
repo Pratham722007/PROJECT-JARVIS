@@ -6,12 +6,12 @@ Multiple Python installations exist on this laptop. Always use `.\.venv\Scripts\
 & "C:\Users\Prath\AppData\Local\Programs\Python\Python312\python.exe" -m venv .venv
 ```
 
-## 2. "Ollama server is currently offline"
-Start Ollama locally (do not download models again):
-```powershell
-"C:\Users\Prath\AppData\Local\Programs\Ollama\ollama.exe" serve
-```
-Then verify with `.\.venv\Scripts\python.exe scripts\check_ollama.py`. Diagnostics (`--doctor`) and simulated routing (`--simulate`) work even when Ollama is stopped.
+## 2. Ollama is not running
+JARVIS starts Ollama by itself when an AI question needs it, which can take 10 to 20 seconds. It closes that copy when it exits and never closes an Ollama you opened yourself.
+
+If JARVIS says Ollama is not reachable, open **Ollama** from the Start menu and ask again. If it says memory is too low, close some apps first; JARVIS does not start Ollama when the model could not load anyway.
+
+To turn this off, put `auto_start = false` under `[ollama]` in `config/local.toml`.
 
 ## 3. "Refusing cold model load: only X.XX GiB RAM available"
 This is the Phase 1 memory safety guard protecting your laptop from severe paging (the historical benchmark dipped to 0.22 GiB free RAM). Close memory-heavy applications (e.g., extra browser tabs or editors) until free RAM is above 4.0 GiB, then retry your question or run:
@@ -38,3 +38,18 @@ In `sounddevice 0.5.6`, `sd.default.device` returns `_InputOutputPair`, which is
 ## 8. Whisper confuses "tab" vs "step" or feels slow
 - Switch to English mode for short English commands: `/language en` (~1.5 s faster than `/language auto`).
 - If `Next tab please` is misheard as `Next step please`, JARVIS intentionally does **not** rewrite `step` to `tab`. Use transcript review (edit/cancel) or try saying **"Next browser tab"**.
+
+## 9. "Hey JARVIS" does not respond
+1. Check the tray icon: it should say "Microphone on". Grey means paused or muted.
+2. Say "Hey JARVIS", then open **Status** in the tray menu or type `/wake status`, and read the "Last 10 s" line:
+   - "almost silent": the microphone delivers nothing. Check that the right microphone is the Windows default and is not muted.
+   - A normal sound level but a match below 2%: it hears you but does not recognise the phrase. Say it a little slower.
+   - "checked" goes up but "wakes" does not: the words did not start with "Hey JARVIS".
+3. Run `.\.venv\Scripts\python.exe main.py --wake-test` for a short guided check.
+4. Raise your microphone level in Windows, or lower `check_threshold` in `[wake_word]` to 0.01.
+
+## 10. JARVIS wakes by itself or cuts me off
+Raise `[wake_word] threshold` towards 0.8. If it ends your sentence too early, raise `[listening] end_silence_ms` to 1000 or more.
+
+## 11. Nothing happens when I start background mode
+Look behind the `^` arrow next to the clock. If a message says JARVIS is already listening, another copy is running. Other causes are in `logs/jarvis.log`.

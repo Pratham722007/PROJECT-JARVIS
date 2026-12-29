@@ -19,6 +19,9 @@ stream = true
 connect_timeout_seconds = 5
 request_timeout_seconds = 120
 keep_alive = "2m"
+# Start the local Ollama server when an AI question needs it, and close that copy on exit.
+# An Ollama that was already running is never closed.
+auto_start = true
 
 [performance]
 monitor_resources = true
@@ -43,7 +46,13 @@ recognition_engine = "whisper.cpp"
 recognition_model = "base"
 model_path = "models/whisper/ggml-base.bin"
 engine_path = ""
-language = "auto"
+# auto | en | hi. "en" uses the faster English-only model below when it is installed.
+language = "en"
+english_model_path = "models/whisper/ggml-base.en.bin"
+# Example words that help recognition of short commands. Nothing is replaced afterwards.
+english_prompt = "Hey Jarvis, open Chrome. Next tab. Previous tab. Open Notepad. Stop. Cancel."
+# Process short recordings with a shorter audio window (long ones always use the full window)
+fast_short_audio = true
 device = "default"
 synthesis_engine = "windows"
 voice = "Microsoft David Desktop"
@@ -61,7 +70,6 @@ best_of = 5
 max_context = 0
 threads = 4
 temperature = 0.0
-wake_word_enabled = false
 
 [tts]
 # Phase 4 local Piper TTS targeting user-selected British English JARVIS voice.
@@ -77,6 +85,63 @@ overlap_mode = "economy"
 fallback = "text"
 max_queued_segments = 2
 idle_release_seconds = 60
+
+[wake_word]
+# Hands-free "Hey JARVIS". Off until you start it with /wake on, --wake or --background.
+enabled = false
+keyword = "Hey JARVIS"
+provider = "openwakeword"
+model_dir = "models/wake"
+# From this match on, JARVIS reacts at once.
+threshold = 0.5
+# From this weaker match on, speech recognition must first confirm that "Hey JARVIS" was said.
+# Raise it to the same value as threshold to turn weaker matches off.
+check_threshold = 0.02
+cooldown_seconds = 2.0
+# spoken | sound | silent
+acknowledgement = "spoken"
+acknowledgement_text = "Yes, sir?"
+# How long to wait for a request before answering "Yes, sir?"
+acknowledgement_delay_ms = 700
+# Ignore a request unless the transcript also starts with "Hey JARVIS"
+verify_phrase = true
+
+[listening]
+# silero | energy
+vad = "silero"
+speech_threshold = 0.5
+pre_roll_ms = 500
+end_silence_ms = 800
+initial_timeout_seconds = 7.0
+max_command_seconds = 15.0
+
+[conversation_session]
+follow_up_enabled = true
+follow_up_timeout_seconds = 20.0
+max_session_seconds = 600
+max_turns = 20
+reset_on_end = true
+
+[interruption]
+# Say "Hey JARVIS" to cut in while it is speaking. Off until tested with your speakers.
+voice_interrupt_enabled = false
+voice_interrupt_threshold = 0.8
+# Ctrl+Alt+J stops speech and cancels waiting work (background mode)
+stop_hotkey_enabled = true
+
+[background]
+start_muted = false
+confirmation_timeout_seconds = 30
+
+# The owner's choice of 2026-12-29: ready for voice commands right after starting.
+# `main.py --text` starts once with all of this off.
+[startup]
+hands_free = true
+speak = true
+control = true
+# Apps, tabs, volume, approved websites and approved folders run without /confirm.
+# Creating, renaming or moving files still needs a typed /confirm.
+run_everyday_actions = true
 
 [automation]
 # Real desktop automation MUST remain disabled in Phase 1

@@ -17,7 +17,7 @@ import statistics
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -289,7 +289,9 @@ def _run_live_eval(
     save_report: bool,
 ) -> int:
     config = load_config()
-    engine = WhisperCppEngine(config.speech, config.project_root)
+    # The recognition hint contains some of these phrases, so this benchmark never uses it.
+    speech = replace(config.speech, english_prompt="", initial_prompt="")
+    engine = WhisperCppEngine(speech, config.project_root)
     status = engine.get_status()
     if not status.ready:
         print(f"[ERROR] whisper.cpp not ready: {status.detail}")

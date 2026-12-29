@@ -4,7 +4,7 @@ Guidance for future AI coding assistants working inside this repository.
 
 ## Project identity
 - Repository folder: `PROJECT-JARVIS` (use the open workspace root; never create a second copy)
-- Application name: `JARVIS` (`0.1.0`, implemented through Phase 6; see `docs/phase_6_report.md` for what is still unverified live)
+- Application name: `JARVIS` (`0.1.0`, implemented through Phase 7; see `docs/phase_7_report.md` for what is still unverified live)
 - Python package: `jarvis` under `src/jarvis/` (never import the hyphenated folder name)
 - Platform: Windows 11 Home Single Language, 64-bit (CPU-only, Intel Core i5-1335U, 16 GB RAM, Iris Xe)
 - Budget: **₹0** — free, open-source, offline-first. No paid APIs, subscriptions, or cloud inference.
@@ -30,18 +30,25 @@ Guidance for future AI coding assistants working inside this repository.
 - `src/jarvis/interfaces/`: terminal `cli.py`, `live_phase6.py` (supervised live checks)
 - `src/jarvis/speech/`: Phase 2 push-to-talk local STT (`microphone`, `audio_processor`, `recorder`, `transcriber`, `whisper_engine`, `push_to_talk`, `pipeline`; lazy-loaded)
 - `src/jarvis/speech/tts/`: Phase 4 local Piper speech output
+- `src/jarvis/speech/wake.py`, `vad.py`, `audio_stream.py`: Phase 7 "Hey JARVIS" detection (weak matches are confirmed by Whisper; Whisper itself must never listen continuously), speech start/end, shared microphone stream
+- `src/jarvis/runtime/`: hands-free `VoiceRuntime` (`manager.py`), states, session phrases, single instance and Startup shortcut
+- `src/jarvis/interfaces/background.py`, `tray.py`, `control_window.py`: background mode; the window types into the same `/confirm <id>` gate
 - `src/jarvis/memory/`: volatile session memory only (nothing persisted)
 - `src/jarvis/automation/`: `AutomationController` (the only `/confirm <id>` gate), window/tab/audio adapters, `launcher.py`, `live_suite.py`
 - `src/jarvis/planning/`: `intents.py` (phrases), `planner.py`, `runner.py`, `workflow.py` (runs one approved step at a time)
 - `src/jarvis/files/`, `browser/`, `skills/`, `routines/`: scoped files, approved sites and hidden page session, summaries, TOML routines
+- `[ollama] auto_start` lets JARVIS start its own Ollama for an AI question; only entry points in `cli.py`/`background.py` pass a server manager, and only that copy may be closed. Tests must never start the real one (`tests/conftest.py`).
+- Owner decision 2026-12-29: `[startup]` in `config/default.toml` starts the real app with "Hey JARVIS", spoken answers and control on, and lets `EVERYDAY_ACTIONS` (`automation/controller.py`) run without `/confirm`. File changes, workspaces and notes still need a typed `/confirm <id>`; speech can never confirm. Only `_run_repl` and `background.py` call `apply_startup()`: tests, diagnostics and `scripts/` must keep control off and must not call it. Do not add file changes to `EVERYDAY_ACTIONS` without the owner's word
 - Any new action with side effects must go through `AutomationController.propose`/`propose_task`; never add a second approval path
-- `scripts/`: `setup.ps1`, `doctor.py`, `check_ollama.py`, `benchmark.py`, `benchmark_memory_phase15.py`, `check_microphone.py`, `benchmark_speech.py`, `eval_voice_live.py`, `eval_conversation_live.py`, `verify_phase35.py`, `verify_phase4.py`, `verify_phase5.py`, `verify_phase6.py`
-- `tests/`: offline pytest suite (333 tests, mocked/local-only)
-- `docs/`: architecture, installation, hardware, benchmarks, security, dependencies, troubleshooting, memory policy, speech recognition, phase 1-6 reports
+- `scripts/`: `setup.ps1`, `doctor.py`, `check_ollama.py`, `benchmark.py`, `benchmark_memory_phase15.py`, `check_microphone.py`, `benchmark_speech.py`, `eval_voice_live.py`, `eval_conversation_live.py`, `verify_phase35.py`, `verify_phase4.py`, `verify_phase5.py`, `verify_phase6.py`, `verify_phase7.py` (with `phase7_guided.py`)
+- `tests/`: offline pytest suite (mocked/local-only)
+- `docs/`: architecture, installation, hardware, benchmarks, security, dependencies, troubleshooting, memory policy, speech recognition, wake word, background mode, phase 1-7 reports
 
 ## Commands
 - Run CLI: `.\.venv\Scripts\python.exe main.py` or `.\run_jarvis.bat`
 - Diagnostics: `.\.venv\Scripts\python.exe main.py --doctor` (add `--json` for structured output)
+- Hands-free: `.\.venv\Scripts\python.exe main.py --wake` or `start_jarvis_background.bat`
+- Phase 7 checks: `.\.venv\Scripts\python.exe scripts\verify_phase7.py` (offline by default)
 - Simulate command: `.\.venv\Scripts\python.exe main.py --simulate "Switch to Chrome"`
 - Tests: `.\.venv\Scripts\python.exe -m pytest -v`
 - Lint: `.\.venv\Scripts\python.exe -m ruff check src tests scripts main.py`

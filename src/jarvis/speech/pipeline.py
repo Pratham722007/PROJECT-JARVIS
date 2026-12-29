@@ -63,6 +63,7 @@ class VoiceRunResult:
     cancelled: bool = False
     error: str | None = None
     quality_warning: str = ""
+    ignored: bool = False  # Heard, but not meant as a request (see `transcript_filter`).
 
 
 class VoicePipeline:
@@ -93,6 +94,8 @@ class VoicePipeline:
         self._device_query_fn = device_query_fn
         # Optional supervised handler tried before chat (it can preview, never approve).
         self.command_handler: Callable[[str], AssistantReply | None] | None = None
+        # Used after the wake phrase: returns the request without it, or "" to ignore the audio.
+        self.transcript_filter: Callable[[str], str] | None = None
         self._state = VoiceState.IDLE
         self._lock = threading.Lock()
         self._cancel_event = threading.Event()
@@ -239,6 +242,12 @@ class VoicePipeline:
                 ),
                 error=msg,
             )
+
+        if self.transcript_filter is not None:
+            transcript = self.transcript_filter(transcript).strip()
+            if not transcript:
+                self._set_state(VoiceState.IDLE, "")
+                return VoiceRunResult(state=VoiceState.IDLE, ignored=True)
 
         review_wait_s = 0.0
         if self.config.speech.review_transcript and review_callback is not None:

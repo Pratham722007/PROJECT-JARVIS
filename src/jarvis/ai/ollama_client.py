@@ -470,6 +470,32 @@ def find_ollama_executable() -> Path | None:
     return None
 
 
+def _tie_to_this_process(process: subprocess.Popen[bytes]) -> Any:
+    """Let Windows end `process` and its children when JARVIS ends, even after a crash."""
+    try:
+        import win32job
+
+        job = win32job.CreateJobObject(None, "")
+        kind = win32job.JobObjectExtendedLimitInformation
+        limits = win32job.QueryInformationJobObject(job, kind)
+        limits["BasicLimitInformation"]["LimitFlags"] |= (
+            win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        )
+        win32job.SetInformationJobObject(job, kind, limits)
+        win32job.AssignProcessToJobObject(job, int(process._handle))  # type: ignore[attr-defined]
+        return job
+    except Exception as exc:  # pywin32 missing or refused: closed on a normal exit only.
+        logger.warning("Ollama could not be tied to JARVIS: %s", type(exc).__name__)
+        return None
+
+
+def server_manager_for(config: OllamaConfig) -> OllamaServerManager | None:
+    """The manager used to start Ollama on demand, or None when that is turned off."""
+    if not config.auto_start:
+        return None
+    return OllamaServerManager(urlparse(config.base_url).netloc)
+
+
 class OllamaServerManager:
     """Manages an optional temporary loopback-only Ollama server started by this process.
 
@@ -479,6 +505,8 @@ class OllamaServerManager:
     def __init__(self, host: str = "127.0.0.1:11434") -> None:
         self.host = host
         self._process: subprocess.Popen[bytes] | None = None
+        self._job: Any = None
+        self._lock = threading.Lock()
 
     @property
     def owns_process(self) -> bool:
@@ -490,13 +518,43 @@ class OllamaServerManager:
             return f'Start Ollama locally with: "{exe}" serve'
         return "Install Ollama from https://ollama.com/ and run 'ollama serve'."
 
-    def start_temporary(self, *, wait_seconds: float = 10.0) -> bool:
-        """Start a temporary local-only server if none is running. Returns True if started."""
+    def start_temporary(
+        self, *, wait_seconds: float = 10.0, should_abort: Callable[[], bool] | None = None
+    ) -> bool:
+        """Start a temporary local-only server if none is running. Returns True if started.
+
+        `should_abort` ends the wait early; the server keeps starting for the next request.
+        """
+        with self._lock:
+            return self._start(wait_seconds, should_abort or (lambda: False))
+
+    def _start(self, wait_seconds: float, should_abort: Callable[[], bool]) -> bool:
         client = OllamaClient(OllamaConfig(base_url=f"http://{self.host}"))
         if client.is_available():
             logger.info("Reusing already-running local Ollama server at http://%s.", self.host)
             return False
 
+        if not self.owns_process:
+            self._launch()
+        process = self._process
+        assert process is not None
+
+        deadline = time.monotonic() + wait_seconds
+        while time.monotonic() < deadline:
+            if should_abort():
+                raise OllamaCancelledError("Cancelled while Ollama was starting.")
+            if client.is_available():
+                logger.info("Started temporary local Ollama server (PID %d).", process.pid)
+                return True
+            if process.poll() is not None:  # It failed, or JARVIS is closing.
+                self._process = None
+                raise OllamaUnavailableError("Temporary Ollama server exited unexpectedly.")
+            time.sleep(0.25)
+
+        self.stop_temporary()
+        raise OllamaTimeoutError("Timed out waiting for temporary Ollama server to start.")
+
+    def _launch(self) -> None:
         exe = find_ollama_executable()
         if exe is None:
             raise OllamaUnavailableError("Ollama executable was not found on this machine.")
@@ -513,19 +571,7 @@ class OllamaServerManager:
             env=env,
             creationflags=creationflags,
         )
-
-        deadline = time.monotonic() + wait_seconds
-        while time.monotonic() < deadline:
-            if client.is_available():
-                logger.info("Started temporary local Ollama server (PID %d).", self._process.pid)
-                return True
-            if self._process.poll() is not None:
-                self._process = None
-                raise OllamaUnavailableError("Temporary Ollama server exited unexpectedly.")
-            time.sleep(0.25)
-
-        self.stop_temporary()
-        raise OllamaTimeoutError("Timed out waiting for temporary Ollama server to start.")
+        self._job = _tie_to_this_process(self._process)
 
     def stop_temporary(self) -> None:
         """Stop ONLY the Ollama process started by this manager instance."""
@@ -533,9 +579,15 @@ class OllamaServerManager:
             return
         if self._process.poll() is None:
             logger.info("Stopping temporary Ollama server (PID %d).", self._process.pid)
-            self._process.terminate()
+            if self._job is not None:
+                import win32job
+
+                win32job.TerminateJobObject(self._job, 0)  # Also ends its model process.
+            else:
+                self._process.terminate()
             try:
                 self._process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self._process.kill()
         self._process = None
+        self._job = None

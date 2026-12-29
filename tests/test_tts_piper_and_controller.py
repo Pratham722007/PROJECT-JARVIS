@@ -6,6 +6,7 @@ import json
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -236,3 +237,50 @@ def test_cli_does_not_import_piper_on_startup() -> None:
     assert "piper" not in sys.modules
     # Ensure threading module stays clean
     assert threading.current_thread().is_alive()
+
+
+def test_prepared_phrase_frees_the_voice_model_when_idle() -> None:
+
+    class _Backend:
+        released = 0
+        calls = 0
+
+        def synthesize(self, text: str, *, speed: float = 1.0) -> AudioClip:
+            self.calls += 1
+            return AudioClip(pcm16_bytes=b"\x01\x00" * 100, sample_rate_hz=22050)
+
+        def release(self) -> None:
+            self.released += 1
+
+        def cancel(self) -> None:
+            return None
+
+    class _Player:
+        played = 0
+        last_play_end_mono = 0.0
+
+        def play_clip(self, clip: object, **_: object) -> tuple[bool, float, str]:
+            self.played += 1
+            return True, 0.0, ""
+
+        def abort(self) -> None:
+            return None
+
+    cfg = load_config()
+    backend, player = _Backend(), _Player()
+    snapshot = MemorySnapshot(16 * 1024**3, 6 * 1024**3, 62.5, MemoryStatus.NORMAL)
+    ctrl = TTSController(
+        replace(cfg.tts, enabled=True, idle_release_seconds=1), cfg.performance,
+        backend=backend, player=player, memory_snapshot_fn=lambda: snapshot,
+    )
+    ctrl.enabled = True
+    assert ctrl.prepare_phrase("Yes, sir?") and backend.calls == 1
+    deadline = time.monotonic() + 4
+    while not backend.released and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert backend.released == 1
+    ctrl.speak_text("Yes, sir?")
+    while (ctrl.is_busy or not player.played) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert player.played == 1 and backend.calls == 1 and not ctrl.is_busy
+    ctrl.shutdown()

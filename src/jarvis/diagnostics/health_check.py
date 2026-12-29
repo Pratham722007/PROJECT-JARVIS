@@ -222,6 +222,7 @@ def run_diagnostics(
 
     sd_ok = is_sounddevice_available()
     whisper_status = WhisperCppEngine(config.speech, config.project_root).get_status()
+    english_ok = WhisperCppEngine(config.speech, config.project_root)._model_for("en")[1]
     voice_state_label = (
         "Ready (local STT installed; text mode default)"
         if whisper_status.ready and sd_ok
@@ -241,8 +242,8 @@ def run_diagnostics(
                 f"sounddevice={'yes' if sd_ok else 'no'}, "
                 f"whisper-cli={'yes' if whisper_status.executable_found else 'no'}, "
                 f"model={'yes' if whisper_status.model_found else 'no'}, "
-                f"lang={config.speech.language}, "
-                "TTS=disabled (Phase 4)"
+                f"lang={config.speech.language}, english_model="
+                f"{'yes' if english_ok else 'no'}"
             ),
         )
     )
@@ -271,6 +272,7 @@ def run_diagnostics(
         )
     )
 
+    checks.extend(_hands_free_checks(config))
     checks.append(
         DiagnosticCheck(
             name="Privacy / cloud mode",
@@ -284,6 +286,56 @@ def run_diagnostics(
     )
 
     return checks
+
+
+def _hands_free_checks(config: JarvisConfig) -> list[DiagnosticCheck]:
+    """Phase 7 readiness from files and settings only: no microphone, sound or window."""
+    from jarvis.runtime.lifecycle import StartWithWindows, already_listening
+    from jarvis.speech.vad import SileroVoiceActivity
+    from jarvis.speech.wake import OpenWakeWordProvider
+
+    model_dir = config.project_root / config.wake_word.model_dir
+    wake = OpenWakeWordProvider(model_dir).status()
+    silero = SileroVoiceActivity(model_dir / "silero_vad.onnx").available()
+    try:
+        running = already_listening()
+        autostart = StartWithWindows(config.project_root).is_ours()
+    except Exception:
+        running = autostart = False
+    cut_in = config.interruption.voice_interrupt_enabled
+    return [
+        DiagnosticCheck(
+            name="Wake phrase (Phase 7)",
+            status=DiagnosticStatus.OK if wake.ready else DiagnosticStatus.DISABLED,
+            value=(
+                f'"{wake.keyword}" ready' if wake.ready
+                else "Not available (typed and push-to-talk still work)"
+            ),
+            detail=(
+                f"{wake.detail}; on at start={config.wake_word.enabled}, "
+                f"threshold={config.wake_word.threshold}, loaded here=no"
+            ),
+        ),
+        DiagnosticCheck(
+            name="Speech start/end detection",
+            status=DiagnosticStatus.OK if silero else DiagnosticStatus.WARNING,
+            value="Silero VAD" if silero and config.listening.vad == "silero" else "Loudness only",
+            detail=(
+                f"pause to finish={config.listening.end_silence_ms} ms, "
+                f"longest request={config.listening.max_command_seconds:.0f} s"
+            ),
+        ),
+        DiagnosticCheck(
+            name="Background mode",
+            status=DiagnosticStatus.OK,
+            value="Listening in another JARVIS now" if running else "Not running",
+            detail=(
+                f"starts with Windows={'yes' if autostart else 'no'}, "
+                f"cut in by voice while speaking={'on (experimental)' if cut_in else 'off'}, "
+                f"stop key={'Ctrl+Alt+J' if config.interruption.stop_hotkey_enabled else 'off'}"
+            ),
+        ),
+    ]
 
 
 def report_to_dict(checks: list[DiagnosticCheck]) -> dict[str, Any]:

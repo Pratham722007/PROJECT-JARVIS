@@ -1,0 +1,38 @@
+# Example hands-free settings. Copy the parts you want into config/local.toml
+# (that file stays on your laptop and is never committed).
+
+[startup]
+# What is on when JARVIS starts. These are the shipped values.
+hands_free = true
+speak = true
+control = true
+# false: every action asks for a typed /confirm again.
+run_everyday_actions = true
+
+[wake_word]
+# Clear match: JARVIS reacts at once. Raise towards 0.8 if it says "Yes, sir?" by itself.
+threshold = 0.5
+# Weak match: speech recognition checks the words first. Lower to 0.01 if it misses you.
+check_threshold = 0.02
+# "spoken" says "Yes, sir?", "sound" plays a short sound, "silent" does neither.
+acknowledgement = "spoken"
+
+[listening]
+# How long a pause ends your request. Raise it if JARVIS cuts you off.
+end_silence_ms = 800
+
+[conversation_session]
+# How long you can keep talking without repeating "Hey JARVIS".
+follow_up_timeout_seconds = 20.0
+
+[interruption]
+# Experimental: say "Hey JARVIS" to cut in while it speaks. Best with headphones.
+voice_interrupt_enabled = false
+
+[background]
+# Start with the microphone closed until you choose Unmute.
+start_muted = false
+
+[speech]
+# "auto" also recognises Hindi, but is slower and less accurate for English commands.
+language = "en"

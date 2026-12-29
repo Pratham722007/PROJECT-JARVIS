@@ -38,6 +38,15 @@ Install groups are listed in `pyproject.toml`: `voice`, `tts`, `automation`, `sk
 | `playwright` | `1.66.1` | Optional (`browser`) | Isolated ephemeral browser automation API (no duplicate Chromium binary downloaded) | Apache-2.0 (upstream) |
 | `greenlet` | `3.5.6` | Transitive (`playwright`) | Lightweight coroutines for Playwright | MIT (upstream) |
 
+## Phase 7 (no new Python packages)
+Hands-free mode uses packages already installed: `onnxruntime`, `sounddevice`, `pywin32` and Python's own `tkinter`. The `openwakeword`, `pystray` and `Pillow` packages were not needed.
+
+| File (not in Git) | Size | Licence |
+| :--- | ---: | :--- |
+| openWakeWord `hey_jarvis` model and its two helper models | 3.7 MB | Pretrained model CC BY-NC-SA 4.0 (**non-commercial**); code Apache-2.0 |
+| `silero_vad.onnx` | 1.8 MB | MIT |
+| `ggml-base.en.bin` (Whisper Base English) | 148.0 MB | MIT |
+
 ## Explicitly excluded from Phase 1
 - PyTorch, TensorFlow, Transformers, CUDA / NVIDIA libraries
 - LangChain, multi-agent frameworks, vector databases, Docker, Kubernetes
@@ -47,4 +56,4 @@ Install groups are listed in `pyproject.toml`: `voice`, `tts`, `automation`, `sk
 ## External local runtime & model licenses (pre-existing, not bundled)
 - **Ollama** (`0.40.26`): MIT (runtime); individual models carry their own terms.
 - **Qwen3.5 4B** (`qwen3.5:4b`): Check the official Ollama/Qwen model card before any redistribution. Personal local use only.
-- **Planned future tools (not installed):** `whisper.cpp` (MIT), `Silero VAD` (MIT), `Piper` (`piper1-gpl`, GPL-3.0; verify individual voice licenses), `pywinauto` (BSD-3-Clause), `Playwright` (Apache-2.0), `openWakeWord` (code Apache-2.0, pretrained models CC BY-NC-SA 4.0).
+- **Planned future tools (not installed):** none. `Piper` is `piper1-gpl` (GPL-3.0; verify individual voice licenses).
