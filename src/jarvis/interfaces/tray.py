@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -131,7 +132,7 @@ class TrayIcon:
 
     def start(self) -> bool:
         self._thread.start()
-        return self._ready.wait(5.0) and bool(self._hwnd)
+        return self._ready.wait(25.0) and bool(self._hwnd)
 
     def set_state(self, state: RuntimeState) -> None:
         self._state = state
@@ -162,7 +163,6 @@ class TrayIcon:
     def _run(self) -> None:
         import win32con
         import win32gui
-        import win32ts
 
         try:
             self._taskbar_created = win32gui.RegisterWindowMessage("TaskbarCreated")
@@ -172,7 +172,7 @@ class TrayIcon:
             wc.lpfnWndProc = self._on_message
             atom = win32gui.RegisterClass(wc)
             hwnd = win32gui.CreateWindow(atom, "JARVIS", 0, 0, 0, 0, 0, 0, 0, 0, None)
-            win32ts.WTSRegisterSessionNotification(hwnd, win32ts.NOTIFY_FOR_THIS_SESSION)
+            _watch_session(hwnd)
             if self._want_hotkey:
                 self.hotkey_ready = _register_hotkey(hwnd)
             self._hwnd = hwnd
@@ -352,6 +352,20 @@ def show_menu(
     item = items[chosen - 1] if chosen else None
     if item is not None and item.action is not None:
         item.action()
+
+
+def _watch_session(hwnd: int, tries: int = 40) -> None:
+    """Ask for lock notices. In the first moments after sign-in Windows may not be ready."""
+    import win32ts
+
+    for left in range(tries - 1, -1, -1):
+        try:
+            win32ts.WTSRegisterSessionNotification(hwnd, win32ts.NOTIFY_FOR_THIS_SESSION)
+            return
+        except Exception:
+            if not left:
+                raise  # Without lock notices it must not listen.
+            time.sleep(0.5)
 
 
 def _register_hotkey(hwnd: int) -> bool:

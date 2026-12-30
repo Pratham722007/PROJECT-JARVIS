@@ -1,155 +1,403 @@
-# Project JARVIS: free local voice assistant research
+<div align="center">
 
-Status (2026-12-28): a working local assistant with typed, push-to-talk and hands-free "Hey JARVIS" use, implemented through Phase 7. Checks with the owner's own voice and some browser tab checks are still open; see [docs/phase_7_report.md](docs/phase_7_report.md). The research below predates the implementation and is kept for reference. It collects free-to-read references and a practical path for a Windows voice assistant that answers questions, switches apps or tabs, and carries out bounded tasks in applications.
+<img src="docs/images/jarvis_display.png" alt="The JARVIS display with a glowing ring and the words: Say Hey JARVIS" width="520">
 
-## Goal and constraints
+# JARVIS
 
-The first version should listen on push-to-talk, transcribe speech, answer with a local language model, speak the answer, and run a small set of explicit desktop or browser actions. A movie-level JARVIS is a long-term goal, not a realistic first milestone. No paid API or subscription is required by the proposed local path.
+**A free, local-first voice assistant for Windows 11.**
+Say "Hey JARVIS" and control your apps, browser, music, files and college work by voice.
 
-Local operation still needs a microphone, speakers, Windows, storage, RAM and compute. Models and voices must be downloaded once; web tasks need network access. Latency and accuracy depend on hardware, model size, language, noise and task. Check each model and voice license separately. (This paragraph describes the original research; installed components are listed in [docs/dependencies.md](docs/dependencies.md).)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
+![Local AI](https://img.shields.io/badge/AI-runs%20locally-14b8a6)
+![Cost](https://img.shields.io/badge/cost-%E2%82%B90-22c55e)
+![Tests](https://img.shields.io/badge/tests-1%2C095%20passing-22c55e)
 
-## Proposed architecture
+[What it can do](#what-it-can-do) · [How it works](#how-it-works) · [Architecture](#architecture) · [Tech stack](#tech-stack) · [Set-up](#set-up) · [Safety](#safety-and-privacy) · [Limits](#known-limits)
 
-Microphone and push-to-talk -> voice activity detection -> local speech-to-text -> local LLM -> either a spoken answer or a structured tool request -> policy and approval gate -> desktop or browser adapter -> result -> spoken response. Keep transcription, reasoning, execution and speech output as replaceable modules.
-
-## Core free components
-
-Speech-to-text: whisper.cpp is an MIT-licensed local Whisper port. Start with a small model, then measure on the user's accent and languages: https://github.com/ggml-org/whisper.cpp. Voice activity detection: Silero VAD detects speech boundaries, not a wake word: https://github.com/snakers4/silero-vad.
-
-Local language model: Ollama runs models locally on Windows and exposes a local API; tool calling lets a model propose structured calls, which the application must validate and execute. Choose a small model that fits available RAM or VRAM, supports tools well enough, and has suitable license terms. Local inference need not use a paid cloud API. Windows requirements and model support vary: https://docs.ollama.com/windows and https://docs.ollama.com/capabilities/tool-calling.
-
-Speech output: Piper is a local neural text-to-speech engine. The current project is GPL-3.0, and individual voice assets can have their own terms. Test intelligibility and latency before choosing a voice: https://github.com/OHF-Voice/piper1-gpl.
-
-Windows actions: pywinauto supports Win32 and Microsoft UI Automation (UIA). Prefer stable accessible controls to coordinates; not all apps expose them. A focused app's shortcut may suffice for tab switching. Sources: https://pywinauto.readthedocs.io/en/latest/getting_started.html and https://learn.microsoft.com/en-us/windows/win32/winauto/entry-uiauto-win32.
-
-Browser actions: Playwright drives pages using locators. Prefer role or label locators; it does not automatically control every existing browser session. See https://playwright.dev/python/docs/intro and https://playwright.dev/python/docs/locators.
-
-Optional wake word: start with push-to-talk to limit accidental activation. openWakeWord is an option later; its code is Apache-2.0, but included pretrained models are CC BY-NC-SA 4.0. Check model terms and false activations: https://github.com/dscripka/openWakeWord.
-
-## Similar projects to study
-
-https://github.com/Badal2706/voice-ai-assistant is a small MIT example combining Faster Whisper, Ollama and pyttsx3 for voice-to-voice interaction. It is illustrative, not vetted here as an app-control solution.
-
-https://github.com/openinterpreter/openinterpreter is an Apache-2.0 coding-agent reference, not a complete voice JARVIS. It can use open models, but some provider options cost money; study local configuration and review its execution risks rather than assuming every setup is free.
-
-## Suggested build roadmap
-
-First, inventory Windows version, RAM/VRAM, disk space, microphone and speaker; select compatible local models and voices. Download only from official sources after checking their requirements and licenses. Build push-to-talk transcription with a visible transcript and cancel control; test quiet speech, accents and background noise.
-
-Next, connect the transcript to the local LLM and Piper for a spoken answer. Show text as well as audio, support interruption, and measure time to transcript, first answer and speech on this PC. Keep the local runtime separate from any optional online search.
-
-Then add a small allowlist of structured actions, such as focus a named app and switch to the next tab. Validate arguments, resolve the intended window, check focus before and after the action, and report failure instead of guessing. Add browser actions separately and test them in a disposable page.
-
-Finally, test misheard commands, wrong focus, unavailable apps, interrupted speech and model errors. Measure transcription accuracy, task success and end-to-end latency on representative requests. Ask for clarification on ambiguity and approval before sending, deleting, purchasing or changing settings; never give the model unrestricted shell access. Treat webpage content as untrusted data, minimize retained audio and logs, and provide an obvious stop control.
+</div>
 
 ---
 
-## Phase 1 implementation (v0.1.0)
+## Overview
 
-Status: **Phase 1 development foundation implemented** inside this existing `PROJECT-JARVIS` repository. Budget remains **₹0** (100% free, local-first, no paid APIs or cloud fallbacks).
+JARVIS runs in the background and waits for its name. Speech recognition, language understanding, the AI model and the voice all run **on the laptop itself**, without a graphics card, a subscription or a cloud AI.
 
-### What works now (Phase 1)
-- Isolated Python **3.12.10** virtual environment at `.venv/` with minimal dependencies (`psutil` runtime; `pytest`, `ruff`, `setuptools` dev).
-- Centralized, validated TOML configuration (`config/default.toml`, optional gitignored `config/local.toml`, `JARVIS_*` env vars, CLI precedence).
-- Rotating privacy-safe logging (`logs/jarvis.log`, conversation content excluded by default).
-- Hardware, RAM, disk, Python, and Ollama diagnostics (`--doctor`, `--doctor --json`, `/doctor`, `scripts/doctor.py`).
-- Conservative RAM policy and single-request concurrency guard (`InferenceGuard`) preventing heavy paging on low available memory.
-- Local-only Ollama HTTP client (`127.0.0.1:11434`, no auto-downloads, streaming + cancellation + explicit unload).
-- Deterministic command router (`CommandRouter`) with **simulation-only** output, independent payload validator (`CommandValidator`), and fail-closed security policy (`SecurityPolicy`).
-- Lightweight terminal CLI (`main.py`, `run_jarvis.bat`, `python -m jarvis`) with slash commands (`/help`, `/status`, `/doctor`, `/models`, `/memory`, `/config`, `/clear`, `/reset`, `/unload`, `/benchmark`, `/version`, `/exit`).
-- Repeatable benchmarking script (`scripts/benchmark.py`) and **87 offline automated unit tests** (`pytest`).
+| | |
+| :--- | :--- |
+| **Hands-free** | "Hey JARVIS", then keep talking for 60 seconds without repeating it |
+| **Private** | Recordings and conversations are never saved |
+| **Fast for commands** | Fixed rules understand everyday commands, so no AI model is needed for them |
+| **Careful** | One gate checks every action, and the AI can never act on its own |
+| **Light** | About 1 % of the processor while waiting |
+| **Free** | ₹0: local models and free tools only |
 
-### Intentionally excluded in Phase 1
-Microphone capture, push-to-talk audio, Whisper/Piper installation, spoken output, wake words, real desktop/browser automation, shell execution, persistent memory, GUI, and cloud inference.
+<div align="center">
+<img src="docs/images/jarvis_bar.png" alt="The small JARVIS bar while listening" width="420">
+<br><sub>The small bar above the taskbar. Both pictures are drawn by JARVIS itself, with example values.</sub>
+</div>
 
-### Quick start
+## What it can do
 
-1. **Setup (already completed in this workspace):**
-   ```powershell
-   .\scripts\setup.ps1
-   ```
-2. **Launch JARVIS CLI:**
-   ```powershell
-   .\run_jarvis.bat
-   ```
-   (or `.\.venv\Scripts\python.exe main.py`)
-3. **Common CLI commands:**
-   ```powershell
-   .\.venv\Scripts\python.exe main.py --doctor
-   .\.venv\Scripts\python.exe main.py --doctor --json
-   .\.venv\Scripts\python.exe main.py --simulate "Switch to Chrome"
-   .\.venv\Scripts\python.exe main.py --ask "What is artificial intelligence?"
-   .\.venv\Scripts\python.exe main.py --benchmark
-   .\.venv\Scripts\python.exe main.py --version
-   ```
-4. **Diagnostics, tests, and benchmarks:**
-   ```powershell
-   .\.venv\Scripts\python.exe scripts\check_ollama.py
-   .\.venv\Scripts\python.exe -m pytest -v
-   .\.venv\Scripts\python.exe scripts\benchmark.py
-   .\.venv\Scripts\python.exe scripts\benchmark.py --live
-   ```
+| Area | Say |
+| :--- | :--- |
+| **Apps and windows** | "open Notepad" · "maximize Word" · "put Chrome on the left and Word on the right" |
+| **Web and tabs** | "search exam dates on Google" · "scroll down" · "switch to the Gmail tab" |
+| **YouTube and Spotify** | "play the first video" · "play Kesariya on Spotify" · "next song" · "shuffle on" |
+| **Writing** | "write buy milk in Notepad" · "start dictation in Word" |
+| **Google Classroom** | "open machine learning classroom" · "open lab 5 of DS lab" · "download it" |
+| **Chrome profiles** | "switch to work profile" |
+| **AI apps** | "create a new chat in ChatGPT" · "ask Claude what is gravity" · "send it" |
+| **WhatsApp** | "open Ravi in WhatsApp" · "write to Mom on WhatsApp: I will be late" · "send it" |
+| **Files** | "open my resume" · "open D drive" · "open the report from Downloads" |
+| **Reminders and lists** | "remind me at 6 pm to call mom" · "add milk to my shopping list" |
+| **Looking things up** | "what is the weather in Delhi?" · "read the news" · "summarize this page" |
+| **The laptop** | "set volume to 40" · "brightness 70" · "take a screenshot" · "lock the laptop" |
+| **Hindi** | "Hindi mode", then "Chrome kholo" or "awaaz kam karo" |
+| **JARVIS itself** | "maximize yourself" · "minimize yourself" · "close yourself" |
 
-### Documentation index
-- [AGENTS.md](AGENTS.md) — context and rules for future AI coding assistants
-- [ROADMAP.md](ROADMAP.md) — phased plan from Phase 0 to Phase 9
-- [CHANGELOG.md](CHANGELOG.md) — version history starting at `0.1.0`
-- [docs/architecture.md](docs/architecture.md) — modules, request flow, and future extension points
-- [docs/installation.md](docs/installation.md) — setup and launch instructions
-- [docs/hardware.md](docs/hardware.md) — verified laptop specifications and runtime inventory
-- [docs/benchmark_results.md](docs/benchmark_results.md) — historical vs. new Phase 1 measurements
-- [docs/security.md](docs/security.md) — trust boundaries, simulation mode, and privacy guarantees
-- [docs/dependencies.md](docs/dependencies.md) — installed packages, purposes, and licenses
-- [docs/troubleshooting.md](docs/troubleshooting.md) — common errors and fixes
-- [docs/phase_1_report.md](docs/phase_1_report.md) — full Phase 1 completion report
-- [docs/memory_policy.md](docs/memory_policy.md) — Phase 1.5 separated memory policy and safe live measurements
-- [docs/speech_recognition.md](docs/speech_recognition.md) — Phase 2 `whisper.cpp` setup, verification, and voice test script
-- [docs/phase_2_report.md](docs/phase_2_report.md) — Phase 1.5 + Phase 2 status, evidence matrix, and verified downloads
-- [docs/phase_2_5_report.md](docs/phase_2_5_report.md) — Phase 2.5 default-mic fix, Whisper profile benchmarks, routing safety & RAM audit
-- [docs/phase_3_report.md](docs/phase_3_report.md) — Phase 3 volatile session memory, token budgeting, zero-LLM utilities, cue timing & eval status
-- [docs/phase_3_5_report.md](docs/phase_3_5_report.md) — Phase 3.5 scoring integrity (`v2.0`), routing/utility fixes, RAM & readiness verdicts
-- [docs/phase_4_report.md](docs/phase_4_report.md) — Phase 4 local Piper British English TTS architecture, verification matrix & approval request
-- [docs/phase_5_report.md](docs/phase_5_report.md) — Phase 5 controlled Windows desktop automation, approval flow, support matrix & live test guide (updated for Phase 5.1 `--mode live-suite`)
-- [docs/phase_6_report.md](docs/phase_6_report.md) — Phase 6 browser registry, scoped file skills, app capabilities, multi-step plans, routines & support matrix
-- [docs/phase_7_report.md](docs/phase_7_report.md) — Phase 7 status, measurements, limits and open checks
-- [docs/wake_word.md](docs/wake_word.md) — using "Hey JARVIS", how it decides, settings and model licence
-- [docs/background_mode.md](docs/background_mode.md) — tray icon, typed confirmation window, locking, Start with Windows
-- [docs/phase_7_testing.md](docs/phase_7_testing.md) — the guided test and every test mode
-- [docs/everyday_commands.md](docs/everyday_commands.md) — everything you can say, with examples
-- [docs/future_tasks.md](docs/future_tasks.md) — suggestions for what JARVIS should learn next
-- [docs/chatgpt_handoff.md](docs/chatgpt_handoff.md) — everything JARVIS can do, what is proven and what is open; made to give to ChatGPT
+Every phrase with examples: [docs/everyday_commands.md](docs/everyday_commands.md). Some of these were tested only with stand-ins so far, see [What is tested](#what-is-tested).
 
-### Hands-free "Hey JARVIS" (Phase 7)
-Double-click `start_jarvis_background.bat` for the small bar, the big display ("maximize yourself") and no terminal. Or use the terminal:
-```powershell
-.\run_jarvis.bat
-```
-It starts listening, speaking and with desktop control on. Everyday actions run at once; file changes ask for `/confirm`. Add `--text` for typing only.
-Say "Hey JARVIS", wait for "Yes, sir?", then ask. [What you can say](docs/everyday_commands.md): open or close any installed app, open your files and folders, search, play a song, write text, set reminders, control the open page, ask for the weather. Test it with your own voice:
-```powershell
-.\.venv\Scripts\python.exe scripts\verify_phase7.py --mode live-suite
+## How it works
+
+What happens between "Hey JARVIS, open Notepad" and the spoken answer:
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant Ears as Wake phrase and VAD
+    participant STT as Whisper
+    participant Brain as Router and rules
+    participant Gate as AutomationController
+    participant Win as Windows
+    participant Voice as Piper voice
+
+    You->>Ears: "Hey JARVIS, open Notepad"
+    Note over Ears: Small models only. Whisper and the AI are not running yet
+    Ears->>STT: Your sentence, held in memory
+    STT->>Brain: "Hey JARVIS, open Notepad"
+    Note over Brain: Must start with "Hey JARVIS", otherwise dropped
+    Brain->>Gate: Proposed action: open_application
+    Note over Gate: Allowed? Control on? Right window?
+    Gate->>Win: Run it once
+    Win-->>Gate: Look again: is Notepad in front?
+    Gate-->>Voice: Verified result
+    Voice-->>You: Says what was done
+    Note over You,Ears: Listens 60 seconds for a follow-up
 ```
 
-### Phase 6 verification runner
-```powershell
-.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode offline
-.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode preflight
-.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode simulate
-.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode live-suite --dry-run
-.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode voice-loop
-.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode page-check
-.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode live-suite --confirm-timeout 30
-.\.venv\Scripts\python.exe scripts\verify_phase6.py --mode live-suite --only L04,L05 --confirm-timeout 30
-```
-`voice-loop` feeds JARVIS's own voice to its speech recognition (no microphone). `page-check` visits Wikipedia in a hidden temporary browser. `live-suite` acts on the desktop and asks for `START` and a typed `/confirm <id>` for every step. Exit codes: `0` all passed, `1` something failed, `2` wrong options, `3` incomplete (skipped, blocked, cancelled or unverified).
+1. **Listen.** One microphone stream is cut into 80 ms pieces. Small openWakeWord models look for "Hey JARVIS" at three speaking speeds. A weak match is confirmed by Whisper before JARVIS reacts.
+2. **Find the end of the sentence.** Silero VAD waits for 0.8 seconds of silence.
+3. **Turn speech into text.** whisper.cpp runs as a short separate process, so its memory is free again afterwards.
+4. **Understand.** Fixed rules come first. The local AI is asked only when they do not fit.
+5. **Check.** Every action goes through one gate, `AutomationController`.
+6. **Act and verify.** Windows is checked afterwards. JARVIS says so when it could not verify the result.
+7. **Answer.** Piper speaks the answer, and JARVIS listens for a follow-up.
 
-### Phase 5.1 automated supervised live evaluation & targeted retry
-Run preflight, targeted subsets, or retry only unresolved IDs from a historical report without repeating passed checks (never auto-confirms; asks for `START` and typed `/confirm <id>` per mutating action; writes timestamped JSON + Markdown reports under `benchmarks/`):
-```powershell
-.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode preflight
-.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode apps-only
-.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode tabs-only
-.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode retry-blocked --report .\benchmarks\phase5_live_suite_20261228_075004.json --dry-run
-.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode retry-blocked --report .\benchmarks\phase5_live_suite_20261228_075004.json --confirm-timeout 30
-.\.venv\Scripts\python.exe scripts\verify_phase5.py --mode live-suite
+### How a sentence is understood
+
+The first step that fits wins:
+
+```mermaid
+flowchart TD
+    A([Spoken or typed sentence]) --> B{Stop or cancel?}
+    B -- yes --> B1[Drop all waiting work]
+    B -- no --> C{Known request?<br/>reminders, pages, Classroom,<br/>WhatsApp, Spotify}
+    C -- no --> D{App, writing, music<br/>or search?}
+    D -- no --> E{Plan, file task<br/>or routine?}
+    E -- no --> F{Name of a file<br/>or folder?}
+    F -- no --> G{Can the local AI match it<br/>to a fixed action?}
+    G -- no --> H[Time and sums by fixed rules,<br/>other questions by the local AI]
+    C -- yes --> Z[[AutomationController]]
+    D -- yes --> Z
+    E -- yes --> Z
+    F -- yes --> Z
+    G -- "yes, and the check passes" --> Z
+    Z --> R([Spoken answer])
+    H --> R
+    B1 --> R
 ```
+
+The AI may only suggest one of the same fixed actions. The suggestion is dropped unless the app and the words are in your sentence.
+
+### Working states
+
+```mermaid
+stateDiagram-v2
+    [*] --> STANDBY
+    STANDBY --> WAKE_DETECTED: Hey JARVIS
+    WAKE_DETECTED --> LISTENING
+    LISTENING --> TRANSCRIBING: you stop talking
+    TRANSCRIBING --> ROUTING
+    ROUTING --> THINKING
+    THINKING --> SPEAKING
+    SPEAKING --> FOLLOW_UP
+    FOLLOW_UP --> TRANSCRIBING: next request
+    FOLLOW_UP --> STANDBY: 60 s of silence
+```
+
+Further states exist for a typed confirmation, a paused or muted microphone, and errors ([state.py](src/jarvis/runtime/state.py)).
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph UI["Interfaces"]
+        BG["Background mode<br/>bar, display, tray icon"]
+        CLI["Terminal"]
+    end
+    subgraph Speech["Speech"]
+        WAKE["Wake phrase<br/>openWakeWord"]
+        VAD["Speech start and end<br/>Silero VAD"]
+        STT["Speech to text<br/>whisper.cpp"]
+        TTS["Voice<br/>Piper"]
+    end
+    subgraph Core["Understanding"]
+        RT["VoiceRuntime<br/>one request at a time"]
+        ROUTE["CommandRouter<br/>and planning rules"]
+        AST["JarvisAssistant"]
+    end
+    subgraph Safe["Safety"]
+        GATE["AutomationController<br/>the only gate"]
+        GUARD["InferenceGuard<br/>memory limits"]
+    end
+    subgraph Act["Actions"]
+        WIN["Windows, apps, volume"]
+        WEB["Chrome, Edge, Classroom"]
+        APPS["Spotify, WhatsApp, AI apps"]
+        FILES["Files and folders"]
+    end
+    AI["Ollama on this laptop<br/>Qwen 3.5"]
+    NET["Weather, news, calendar<br/>fixed HTTPS hosts"]
+
+    BG --> RT
+    CLI --> ROUTE
+    WAKE --> VAD --> STT --> RT
+    RT --> ROUTE
+    ROUTE --> GATE
+    ROUTE --> AST --> GUARD --> AI
+    ROUTE --> NET
+    GATE --> WIN & WEB & APPS & FILES
+    RT --> TTS
+```
+
+**Design rules**
+- **One gate.** There is no second way to run an action.
+- **Rules before AI.** Common commands work even when there is too little memory for the model.
+- **Late results are dropped.** Requests are numbered, so a cancelled one cannot act later.
+- **Replaceable parts.** Adapters have interfaces with offline stand-ins for tests.
+
+### Project structure
+
+```text
+PROJECT-JARVIS/
+├── main.py                       Start (terminal, background, diagnostics)
+├── run_jarvis.bat                Start in a terminal
+├── start_jarvis_background.bat   Start in the background
+├── config/                       Settings and made-up example files
+├── src/jarvis/
+│   ├── core/          Settings, logging, the assistant
+│   ├── speech/        Microphone, wake phrase, VAD, Whisper; tts/ is the Piper voice
+│   ├── runtime/       Hands-free loop, states, start at sign-in
+│   ├── commands/      Command router and validator
+│   ├── planning/      Understanding sentences, multi-step plans, Hindi
+│   ├── automation/    The gate, and control of Windows, browsers and apps
+│   ├── security/      Risk levels and policy
+│   ├── ai/            Local Ollama client and prompts
+│   ├── files/         Finding files, folders with permission
+│   ├── browser/       Approved sites, hidden page reader
+│   ├── personal/      Private profile, reminders, lists
+│   ├── online/        Weather, news, calendar
+│   ├── skills/        Summaries and quizzes
+│   ├── routines/      Your own routines (TOML)
+│   ├── memory/        Conversation memory for the session only
+│   ├── diagnostics/   Health check, memory guard
+│   └── interfaces/    Terminal, bar and display, tray icon, typed window
+├── tests/                        Offline tests
+├── scripts/                      Set-up, checks and measurements
+└── docs/                         Guides and phase reports
+```
+
+About 33,000 lines of source code and 10,000 lines of tests.
+
+## Tech stack
+
+| Part | Technology | Why |
+| :--- | :--- | :--- |
+| Language | Python 3.12 | Good Windows and AI support |
+| Wake phrase | openWakeWord `hey_jarvis` on ONNX Runtime | Small enough to listen all day |
+| Speech start and end | Silero VAD | Ignores steady room noise |
+| Speech to text | whisper.cpp with Whisper Base (English, and multilingual for Hindi) | Fast without a graphics card |
+| Local AI | Ollama with `qwen3.5:4b`; `qwen3.5:2b-q4_K_M` when memory is short | Runs on 16 GB RAM |
+| Voice | Piper, British English voice | Natural and offline |
+| Windows control | pywin32, pywinauto and comtypes (UI Automation) | Presses real buttons by name, not by position |
+| Volume | pycaw | Windows Core Audio |
+| Bar and display | Win32 windows and GDI+ | No heavy interface framework |
+| Page reading | Playwright, hidden and temporary browser | Reads approved sites separately from yours |
+| PDF text | pypdf | Local summaries |
+| Audio, resources | sounddevice, NumPy, psutil | Microphone and memory checks |
+| Quality | pytest, Ruff | Offline tests and style checks |
+
+Exact versions and licences: [docs/dependencies.md](docs/dependencies.md).
+
+## Set-up
+
+**You need:** Windows 11 (64-bit), Python 3.12, [Ollama](https://ollama.com/download), a microphone, 16 GB RAM recommended, and about 8 GB of free disk space.
+
+**1. Get the code and create the environment**
+```powershell
+git clone https://github.com/Pratham722007/PROJECT-JARVIS.git
+```
+```powershell
+cd PROJECT-JARVIS
+```
+```powershell
+.\scripts\setup.ps1
+```
+
+If Windows blocks the script, allow it for this one run only:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+```
+
+**2. Install the voice, desktop control and page features**
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[voice,tts,automation,skills,browser]"
+```
+
+**3. Download the AI models**
+```powershell
+ollama pull qwen3.5:4b
+```
+```powershell
+ollama pull qwen3.5:2b-q4_K_M
+```
+
+**4. Put the speech files in place.** They are not in Git, and JARVIS never downloads them by itself.
+
+| File | From | Put it in |
+| :--- | :--- | :--- |
+| whisper.cpp for Windows (`whisper-bin-x64.zip`, unpacked) | [whisper.cpp releases](https://github.com/ggml-org/whisper.cpp/releases) | `tools/whisper/` |
+| `ggml-base.en.bin`, and `ggml-base.bin` for Hindi | [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) | `models/whisper/` |
+| `hey_jarvis_v0.1.onnx`, `melspectrogram.onnx`, `embedding_model.onnx`, `silero_vad.onnx` | [openWakeWord v0.5.1](https://github.com/dscripka/openWakeWord/releases/tag/v0.5.1) | `models/wake/` |
+| `en_GB-jarvis-high.onnx` and its `.json` | [piper-jarvis-high](https://huggingface.co/vishalrao8/piper-jarvis-high) | `models/piper/jarvis_gb_high/` |
+
+**5. Check that everything is ready**
+```powershell
+.\.venv\Scripts\python.exe main.py --doctor
+```
+
+**6. Start JARVIS**
+```powershell
+.\start_jarvis_background.bat
+```
+The small bar appears above the taskbar. Say **"Hey JARVIS"**.
+
+> [!NOTE]
+> With the supplied settings, JARVIS starts listening with desktop control **on**. To try it first with typing only and control off, run `.\.venv\Scripts\python.exe main.py --text`.
+
+### Make it yours
+
+| File (never in Git) | For |
+| :--- | :--- |
+| `data/profile.toml` | Your name, Chrome profiles and WhatsApp chats. Start from [config/profile.example.toml](config/profile.example.toml) |
+| `config/local.toml` | Your own settings. They replace those in [config/default.toml](config/default.toml) |
+| `config/local_routines.toml` | Your routines. Start from [config/routines.example.toml](config/routines.example.toml) |
+
+Start with Windows: right-click the tray icon and choose **Start with Windows**. It adds one sign-in task with your normal rights.
+
+### Useful commands
+
+| Goal | Command |
+| :--- | :--- |
+| See what a sentence would do, without doing it | `.\.venv\Scripts\python.exe main.py --simulate "Switch to Chrome"` |
+| Ask one question by typing | `.\.venv\Scripts\python.exe main.py --ask "What is gravity?"` |
+| Run all tests | `.\.venv\Scripts\python.exe -m pytest` |
+| Check the style | `.\.venv\Scripts\python.exe -m ruff check src tests scripts main.py` |
+| Offline check of the voice features | `.\.venv\Scripts\python.exe scripts\verify_phase7.py` |
+
+## Safety and privacy
+
+| Level | Examples | What it needs |
+| :--- | :--- | :--- |
+| **Everyday action** | Open an app, play a song, write text | Your request |
+| **Sending** | WhatsApp message, prompt in an AI app | A separate "send it" from you |
+| **File change** | Create, rename or move a file | A typed `/confirm <id>`; speech cannot confirm |
+| **Never** | Delete your files, run shell commands, pay, type passwords, force-close programs | Not possible |
+
+- **Emergency stop:** say "stop" or press **Ctrl+Alt+J**. Control stays off until you type `/control on`.
+- **Speech stays on the laptop.** The recording of a sentence exists only while it is being recognised.
+- **Internet only when needed.** Weather, news and an optional calendar use a fixed list of HTTPS addresses. Websites and apps you ask for use the internet as usual, and what you send in ChatGPT, Claude, Gemini or WhatsApp goes to that service.
+- **Pages, files and AI answers are untrusted.** Text in them cannot start an action.
+- **In Google Classroom** JARVIS opens and downloads only. It never submits, comments or marks work as done.
+
+> [!WARNING]
+> Everyday actions run at once. Anyone near the laptop, or a video that says "Hey JARVIS", can trigger one, and a misheard name can open the wrong app or chat. To be asked every time, set `run_everyday_actions = false` under `[startup]` in `config/local.toml`.
+
+Details: [docs/security.md](docs/security.md).
+
+## Performance
+
+Measured on the development laptop (Intel Core i5-1335U, 16 GB RAM, no graphics card):
+
+| What | Result |
+| :--- | :--- |
+| Understanding a common command by rules | 0.063 ms on average |
+| Speech recognition for one request | about 1.7 s |
+| Waiting for "Hey JARVIS" | 1.26 % of the processor, 44 MiB more memory |
+| Windows sign-in until listening | about 28 s (one start) |
+| First answer from the local AI | up to about 22 s in one test, 12 s for the follow-up |
+
+JARVIS loads the 4B model only with at least 4 GiB of free memory, and the smaller one with at least 3 GiB. With less, it says so, and all commands that need no AI keep working.
+
+## What is tested
+
+- **Automatic:** 1,095 of 1,095 tests and 59 of 59 offline voice checks pass. They use stand-ins and never touch the real desktop.
+- **Tried on the real laptop:** opening and arranging apps, web and YouTube searches, Spotify, writing in Notepad and Word, Chrome profiles, opening WhatsApp chats, Classroom subjects, assignments and one download, new chats in the AI apps, weather and news.
+- **Not tried for real yet:** sending WhatsApp messages and AI prompts, save, copy, paste and undo by voice, dictation and Hindi with a real voice, and a real calendar.
+
+The full list is in [docs/chatgpt_handoff.md](docs/chatgpt_handoff.md).
+
+## Known limits
+
+- Windows 11 only.
+- Local AI answers are short, slower than cloud AI, and can be wrong.
+- Accuracy depends on voice, accent and room noise. In the last measurement with a real voice, before the present speech model, 23 of 36 phrases were exact.
+- JARVIS does not hear you while it is speaking.
+- Reminders ring only while JARVIS runs and the laptop is awake.
+- Control of apps such as Spotify and WhatsApp can break when they change their buttons.
+
+## Roadmap
+
+| Phase | Content | Status |
+| :--- | :--- | :--- |
+| 0–1 | Research, foundation, local AI, safety | Done |
+| 2–3 | Speech recognition, conversation | Done |
+| 4 | Spoken answers | Done |
+| 5–6 | Windows control, plans, files, routines | Done; some tab checks still to be repeated |
+| 7 | "Hey JARVIS", background mode, everyday commands | Built; checks with a real voice still open |
+| 8 | Speed, reliability, security hardening | Planned |
+| 9 | More personal features and skills | Partly started |
+
+More in [ROADMAP.md](ROADMAP.md) and [docs/future_tasks.md](docs/future_tasks.md).
+
+## Documentation
+
+| Topic | Guide |
+| :--- | :--- |
+| Using it | [Everyday commands](docs/everyday_commands.md) · [Background mode](docs/background_mode.md) · [Wake phrase](docs/wake_word.md) · [Troubleshooting](docs/troubleshooting.md) |
+| Building it | [Architecture](docs/architecture.md) · [Installation](docs/installation.md) · [Dependencies](docs/dependencies.md) · [Rules for AI coding assistants](AGENTS.md) |
+| Safety and memory | [Security](docs/security.md) · [Memory policy](docs/memory_policy.md) |
+| Results | [Phase 7 report](docs/phase_7_report.md) · [Benchmarks](docs/benchmark_results.md) · [Changelog](CHANGELOG.md) |
+| History | [Original research and first README](docs/research.md) |
+
+## Licences and credits
+
+This repository has no open-source licence yet, so all rights stay with its owner.
+
+JARVIS builds on [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT), [Ollama](https://github.com/ollama/ollama) (MIT), [openWakeWord](https://github.com/dscripka/openWakeWord) (Apache-2.0), [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL-3.0) and Qwen models.
+
+> [!IMPORTANT]
+> The "Hey Jarvis" wake model is licensed for **non-commercial use only** (CC BY-NC-SA 4.0), and the voice is described by its publisher as a non-commercial fan tribute. Both would need replacing in a commercial product.
+
+This is a personal learning project. It is not connected to Marvel, Disney or any company named here.

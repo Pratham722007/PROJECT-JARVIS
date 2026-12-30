@@ -309,6 +309,9 @@ class Screen:
                 self._moved = (0, 0)
                 self._drop_art()
                 return 0
+            if msg == 0x001A and wparam == 0x002F:  # The taskbar came or moved: draw again.
+                self._drop_art()
+                return 0
         except Exception:
             logger.exception("A click on the JARVIS screen failed.")
             return 0

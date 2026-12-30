@@ -7,7 +7,7 @@ This file tells another assistant, such as ChatGPT, what JARVIS can do today. "B
 - You say "Hey JARVIS", it answers "Yes, sir?", and you speak normally. Typing the same sentences works too.
 - Speech, voice and AI run on the laptop. There are no paid services and no cloud AI. Only searches, websites, weather, news and an optional calendar use the internet.
 - It runs in a terminal, or in the background with an icon next to the clock.
-- It is written in Python 3.12, about 30,000 lines, with 1,091 automatic tests.
+- It is written in Python 3.12, about 30,000 lines, with 1,095 automatic tests.
 - Phases 1 to 7 are built, plus many everyday commands added on 2026-12-29.
 
 | Part | What is used |
@@ -115,7 +115,7 @@ Common requests work, such as "Chrome kholo", "gaana bajao" and "awaaz kam karo"
 
 | Level | What |
 | :--- | :--- |
-| **Automatic tests** | 1,091 of 1,091 pass, plus 59 of 59 offline Phase 7 checks. They use stand-ins, not the real desktop |
+| **Automatic tests** | 1,095 of 1,095 pass, plus 59 of 59 offline Phase 7 checks. They use stand-ins, not the real desktop |
 | **Confirmed by the owner in daily use** | Giving voice commands directly, and "open D drive" |
 | **Tried live on the laptop** | Opening several apps; searching in Chrome, Edge and YouTube; playing Spotify songs; writing in Notepad, Word, Chrome, ChatGPT, Claude, Gemini and Antigravity; bringing windows to the front (30 of 30); switching Chrome profiles, also with Classroom; Spotify playlist, shuffle, repeat, next and previous song; a new chat in all four AI apps; one new project each in ChatGPT and Claude; opening two WhatsApp chats (5 of 5); Classroom subjects, assignments and to-do list, and one downloaded PDF |
 | **Tried live, Phase 6** | 11 of 11 checks: folders, notes, rename and undo, volume steps, mute, YouTube search, a routine, one voice request |
@@ -141,7 +141,7 @@ Older open item: the Phase 5 tab checks `B03` to `B10` failed in their last live
 2. Measure speech accuracy again with the owner's voice.
 3. Test interrupting JARVIS while it speaks.
 4. Connect the owner's calendar.
-5. The JARVIS screen: done. A small bar above the taskbar, a big round display ("maximize yourself"), and "close yourself", which hides everything until "Hey JARVIS". It starts with Windows. Not yet checked over days of real use.
+5. The JARVIS screen: done. A small bar above the taskbar, a big round display ("maximize yourself"), and "close yourself", which hides everything until "Hey JARVIS". It starts right after sign-in (Task Scheduler, since 2026-12-30). Not yet checked over days of real use.
 
 Using the Gemini API was discussed and rejected by the owner.
 

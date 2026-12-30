@@ -31,7 +31,7 @@ Guidance for future AI coding assistants working inside this repository.
 - `src/jarvis/speech/`: Phase 2 push-to-talk local STT (`microphone`, `audio_processor`, `recorder`, `transcriber`, `whisper_engine`, `push_to_talk`, `pipeline`; lazy-loaded)
 - `src/jarvis/speech/tts/`: Phase 4 local Piper speech output
 - `src/jarvis/speech/wake.py`, `vad.py`, `audio_stream.py`: Phase 7 "Hey JARVIS" detection (weak matches are confirmed by Whisper; Whisper itself must never listen continuously), speech start/end, shared microphone stream
-- `src/jarvis/runtime/`: hands-free `VoiceRuntime` (`manager.py`), states, session phrases, single instance and Startup shortcut
+- `src/jarvis/runtime/`: hands-free `VoiceRuntime` (`manager.py`), states, session phrases, single instance and the start at sign-in (`lifecycle.py`: a Task Scheduler task of the owner's account with normal rights, or a Startup shortcut as fallback; tests must never touch the real Task Scheduler)
 - `src/jarvis/interfaces/background.py`, `tray.py`, `control_window.py`: background mode; the window types into the same `/confirm <id>` gate
 - `src/jarvis/memory/`: volatile session memory only (nothing persisted; conversations are never saved)
 - `src/jarvis/automation/`: `AutomationController` (the only `/confirm <id>` gate), window/tab/audio adapters, `launcher.py`, `live_suite.py`
@@ -72,5 +72,5 @@ Guidance for future AI coding assistants working inside this repository.
 - Do not install CUDA/NVIDIA packages, heavy frameworks, or system-wide software without explicit user approval.
 - Do not modify global PATH, environment variables, PowerShell execution policy, or `.git/`.
 - Do not run destructive Git commands (`reset`, `clean`, `restore`) or commit/push without explicit user instruction.
-- Preserve existing `README.md` research and update documentation when behavior changes.
+- Preserve the original research (moved word for word from `README.md` to `docs/research.md` on 2026-12-30) and update documentation when behavior changes. Pictures in `docs/images/` show made-up values, never the owner's screen.
 - Verify with pytest, ruff, and diagnostics before reporting completion.

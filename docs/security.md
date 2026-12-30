@@ -35,7 +35,7 @@
 - **Routines:** each step is validated against a fixed list; the preview shows the real effect even if the file's description says otherwise.
 
 ## Phase 7 boundaries (hands-free and background)
-- **Listening is opt-in.** The microphone opens only after `/wake on`, `--wake`, `--background`, the owner's own `[wake_word] enabled = true`, or the Startup shortcut they add. The tray icon shows it. Mute and pause really close the device.
+- **Listening is opt-in.** The microphone opens only after `/wake on`, `--wake`, `--background`, the owner's own `[wake_word] enabled = true`, or the sign-in task (or Startup shortcut) they add. The tray icon shows it. Mute and pause really close the device.
 - **What is turned into text:** speech after a clear "Hey JARVIS", follow-ups, and since 2026-12-29 also short speech that weakly resembles the phrase, to check it. This happens on the laptop, is limited to six refused checks a minute before a stronger match is needed, and other speech is dropped without being shown, logged or stored.
 - **Speech can ask or cancel, never approve.** Where a confirmation is needed, `/confirm <id>` must be typed in the terminal or the JARVIS window, which use the same `AutomationController`. The window fills in nothing, extends no expiry and cannot be reached from a network.
 - **Live control** starts on in the real app since 2026-12-29, by the owner's choice (`[startup]` in `config/default.toml`), and everyday actions run without `/confirm`: approved apps, tabs, volume, approved websites and approved folders. They use the same single gate, checks and verification; only the typing is skipped.

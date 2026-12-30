@@ -299,7 +299,9 @@ def _hands_free_checks(config: JarvisConfig) -> list[DiagnosticCheck]:
     silero = SileroVoiceActivity(model_dir / "silero_vad.onnx").available()
     try:
         running = already_listening()
-        autostart = StartWithWindows(config.project_root).is_ours()
+        startup = StartWithWindows(config.project_root)
+        autostart = startup.is_ours()
+        when = ", right after sign-in" if startup.at_once() else ", after other programs"
     except Exception:
         running = autostart = False
     cut_in = config.interruption.voice_interrupt_enabled
@@ -330,7 +332,7 @@ def _hands_free_checks(config: JarvisConfig) -> list[DiagnosticCheck]:
             status=DiagnosticStatus.OK,
             value="Listening in another JARVIS now" if running else "Not running",
             detail=(
-                f"starts with Windows={'yes' if autostart else 'no'}, "
+                f"starts with Windows={f'yes{when}' if autostart else 'no'}, "
                 f"cut in by voice while speaking={'on (experimental)' if cut_in else 'off'}, "
                 f"stop key={'Ctrl+Alt+J' if config.interruption.stop_hotkey_enabled else 'off'}"
             ),

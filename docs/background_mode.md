@@ -58,7 +58,11 @@ run_everyday_actions = false
 When Windows locks or sleeps, JARVIS closes the microphone, stops talking, drops waiting actions and turns live control off. After unlocking it listens again only if it was listening before. Control comes back if it was on when you locked. After "stop" or Ctrl+Alt+J it stays off until you type `/control on`.
 
 ## Start with Windows
-Switched on for the owner on 2026-12-29. "Start with Windows" in the menu adds or removes one shortcut in your own Startup folder, which also appears in Task Manager > Startup apps. No registry change, service or administrator rights.
+Switched on for the owner on 2026-12-29. "Start with Windows" in the menu adds or removes one task called **JARVIS** in Windows Task Scheduler. It runs only when you sign in, with your normal rights. No service, registry setting or administrator rights.
+
+Until 2026-12-30 this was a shortcut in the Startup folder. Windows opens that folder last, after all other start-up programs, so JARVIS came two to five minutes late. The task does not wait for them. If Windows refuses the task, JARVIS uses the shortcut again and says so. `main.py --doctor` shows which one is in use.
+
+If the microphone is not ready in the first seconds, JARVIS tries again by itself.
 
 ## If something goes wrong
 - **Microphone unplugged or changed:** it retries after 2, 5, 15, then every 30 seconds, and follows a new Windows default microphone.

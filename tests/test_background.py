@@ -97,6 +97,75 @@ def test_start_with_windows_is_reversible_and_leaves_other_files_alone(tmp_path:
     assert startup.path.read_bytes() == b"someone else's file"
 
 
+class FakeTask:
+    """Task Scheduler in miniature."""
+
+    def __init__(self, *, refuses: bool = False) -> None:
+        self.now: tuple[str, str] | None = None
+        self.refuses = refuses
+
+    def read(self) -> tuple[str, str] | None:
+        return self.now
+
+    def save(self, target: str, arguments: str, _working_directory: str) -> None:
+        if self.refuses:
+            raise PermissionError
+        self.now = (target, arguments)
+
+    def remove(self) -> None:
+        self.now = None
+
+
+def test_sign_in_task_replaces_the_slow_shortcut(tmp_path: Path) -> None:
+    old = StartWithWindows(Path("D:/somewhere"), folder=tmp_path)
+    old.enable()
+    task = FakeTask()
+    startup = StartWithWindows(Path("D:/somewhere"), folder=tmp_path, task=task)
+    assert startup.is_ours() and not startup.at_once()
+    assert "as soon as you sign in" in startup.enable()
+    assert startup.at_once() and startup.is_ours() and not startup.path.exists()
+    assert "no longer" in startup.disable()
+    assert task.now is None and not startup.is_ours()
+
+
+def test_shortcut_stays_when_windows_refuses_the_task(tmp_path: Path) -> None:
+    startup = StartWithWindows(Path("D:/somewhere"), folder=tmp_path, task=FakeTask(refuses=True))
+    assert "after your other start-up programs" in startup.enable()
+    assert startup.is_ours() and not startup.at_once() and startup.path.exists()
+
+
+def test_a_foreign_task_with_the_same_name_is_left_alone(tmp_path: Path) -> None:
+    task = FakeTask()
+    task.now = ("C:/other.exe", "")
+    startup = StartWithWindows(Path("D:/somewhere"), folder=tmp_path, task=task)
+    assert not startup.is_ours() and "does not start" in startup.disable()
+    startup.enable()
+    assert task.now == ("C:/other.exe", "") and startup.path.exists()
+
+
+def test_lock_notices_are_asked_for_until_windows_is_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import win32ts
+
+    from jarvis.interfaces import tray
+
+    asked: list[int] = []
+
+    def _register(hwnd: int, _how: int) -> None:
+        asked.append(hwnd)
+        if len(asked) < 3:
+            raise OSError("not ready")
+
+    monkeypatch.setattr(win32ts, "WTSRegisterSessionNotification", _register)
+    monkeypatch.setattr(tray.time, "sleep", lambda _s: None)
+    tray._watch_session(7)
+    assert asked == [7, 7, 7]
+    asked.clear()
+    with pytest.raises(OSError):
+        tray._watch_session(7, tries=2)
+
+
 def test_window_shows_the_approval_and_only_the_typed_id_runs_it(tmp_path: Path) -> None:
     app, rig = _app(tmp_path)
     auto = rig.session.get_automation()

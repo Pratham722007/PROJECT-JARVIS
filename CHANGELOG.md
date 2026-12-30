@@ -53,6 +53,13 @@ All notable changes to PROJECT JARVIS will be documented in this file.
 - Fixed: cancelling an AI answer halfway could end in an error (`ai/ollama_client.py`).
 - Tried live: two WhatsApp chats (5 of 5), subjects and assignments in Classroom, one downloaded PDF, profile switching, Classroom in two profiles, playlist, shuffle, repeat, 8 of 8 song changes, a new chat in all four AI apps, one project each in ChatGPT and Claude.
 
+### Documentation, 2026-12-30
+- New `README.md` with architecture, tech stack, working flow, set-up, safety and limits. The original research and first README are kept word for word in `docs/research.md`.
+
+### Changed at the owner's request on 2026-12-30: starting right after sign-in
+- JARVIS starts through a sign-in task instead of the Startup folder, which Windows opened two to five minutes late (`runtime/lifecycle.py`). The old shortcut is removed, and used again only if Windows refuses the task.
+- The tray icon waits until Windows is ready for lock notices, and the bar moves above the taskbar when it appears.
+
 ### Added at the owner's request on 2026-12-29: the JARVIS screen
 - Background mode shows a small bar above the taskbar and, after "maximize yourself", a big round display (`interfaces/screen.py`, `screen_art.py`). "Close yourself" answers "Okay sir, closing", cancels everything in progress and hides both, the typed window and the tray icon at once; "Hey JARVIS" brings the bar back. No new packages.
 - JARVIS starts with Windows on the owner's laptop, through the existing Startup shortcut.
