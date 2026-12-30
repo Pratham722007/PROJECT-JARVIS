@@ -42,6 +42,7 @@ from jarvis.memory.context import (
     pack_context_messages,
 )
 from jarvis.memory.session import SessionMemory
+from jarvis.personal.profile import Profile
 from jarvis.runtime.phrases import strip_address
 from jarvis.security.policy import SecurityPolicy
 
@@ -89,8 +90,10 @@ class JarvisAssistant:
         memory_reader: Callable[[], MemorySnapshot] | None = None,
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
         server: OllamaServerManager | None = None,
+        profile: Profile | None = None,
     ) -> None:
         self.config = config
+        self.profile = profile or Profile()  # Only the real app passes the owner's own one.
         self.server = server  # Starts Ollama on demand; None means the owner starts it.
         self.notify: Callable[[str], None] = lambda _message: None
         self.policy = policy or SecurityPolicy(config.automation)
@@ -102,7 +105,7 @@ class JarvisAssistant:
         self.memory = session_memory or SessionMemory(max_exchanges=max_exchanges)
         self._clock = clock
         self._memory_reader = memory_reader or (lambda: get_memory_snapshot(config.performance))
-        self.system_prompt = system_prompt
+        self.system_prompt = system_prompt + self.profile.for_ai()
         self._cancel_event = threading.Event()
         self._last_budget_report: ContextBudgetReport | None = None
 
@@ -421,7 +424,10 @@ class JarvisAssistant:
 
     def compose_text(self, request: str) -> str:
         """Write a short text for the owner. The result is only ever typed, never routed."""
-        text, cut = self._ask_once(COMPOSE_SYSTEM_PROMPT, f"Write {request}", COMPOSE_MAX_TOKENS)
+        text, cut = self._ask_once(
+            COMPOSE_SYSTEM_PROMPT + self.profile.for_writing(), f"Write {request}",
+            COMPOSE_MAX_TOKENS,
+        )
         if cut:  # End at the last full sentence rather than in the middle of a word.
             end = max(text.rfind(mark) for mark in ".!?")
             text = text[: end + 1] if end > 0 else text

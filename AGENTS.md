@@ -13,7 +13,7 @@ Guidance for future AI coding assistants working inside this repository.
 - Interpreter: standalone Python 3.12.10 (`C:\Users\Prath\AppData\Local\Programs\Python\Python312\python.exe`). Do **not** use Anaconda (`py` defaults to 3.13).
 - Virtual environment: `.venv\` at the repo root. Always invoke `.\.venv\Scripts\python.exe` directly.
 - Primary AI runtime: Ollama (`0.40.26`) at `http://127.0.0.1:11434` (loopback only).
-- Primary model: `qwen3.5:4b` (4.2B, Q4_K_M, ~3.10 GiB stored). Secondary: `qwen2.5-coder:7b` (~4.36 GiB). Do not re-download, delete, or relocate them.
+- Primary model: `qwen3.5:4b` (4.2B, Q4_K_M, ~3.10 GiB stored). Secondary: `qwen2.5-coder:7b` (~4.36 GiB). Backup for low memory: `qwen3.5:2b-q4_K_M` (~1.81 GiB). Do not re-download, delete, or relocate them.
 - Memory policy (historical benchmark hit 0.22 GiB free RAM):
   - `> 5 GiB`: normal
   - `4–5 GiB`: monitor
@@ -43,7 +43,10 @@ Guidance for future AI coding assistants working inside this repository.
 - `[ollama] auto_start` lets JARVIS start its own Ollama for an AI question; only entry points in `cli.py`/`background.py` pass a server manager, and only that copy may be closed. Tests must never start the real one (`tests/conftest.py`).
 - Owner decision 2026-12-29: `[startup]` in `config/default.toml` starts the real app with "Hey JARVIS", spoken answers and control on, and lets `EVERYDAY_ACTIONS` (`automation/controller.py`) run without `/confirm`. File changes, workspaces and notes still need a typed `/confirm <id>`; speech can never confirm. Only `_run_repl` and `background.py` call `apply_startup()`: tests, diagnostics and `scripts/` must keep control off and must not call it. Do not add file changes to `EVERYDAY_ACTIONS` without the owner's word
 - Owner request 2026-12-29 (`docs/future_tasks.md`): `src/jarvis/planning/requests.py` handles reminders, lists, facts, shortcuts, pages, tabs, media, screen, lookups, quiz, dictation and WhatsApp; `automation/desktop.py` and `automation/whatsapp.py` act; `personal/store.py` keeps only what the owner dictates, in `data/personal.json`; `online/fetch.py` is the only door to the internet (fixed hosts, HTTPS); `planning/hindi.py` maps Hindi phrases to English ones. `erase_personal` must stay out of `EVERYDAY_ACTIONS`. A WhatsApp message is sent only by the owner's separate "send it"
-- `[ollama] small_model` stays empty until the owner approves a download and its memory use is measured
+- Owner request 2026-12-29: `interfaces/screen.py` is JARVIS's own bar and big display (own thread, never takes focus, shows no spoken words, approves nothing). "Yourself" phrases are in `runtime/phrases.py`. Tests must not open the real window
+- Owner request 2026-12-29: `data/profile.toml` holds the owner's private details (`personal/profile.py`). It is ignored by Git and must stay so. Never copy its content into code, tests, docs, commits, reports or logs; tests use the made-up `config/profile.example.toml`. Only `cli.main` loads it
+- Owner request 2026-12-29: `open_file` opens any file, folder or drive by name without `/grant` (`files/finder.py` reads names only, `planning/open_files.py` asks when several fit). `launcher.open_file` must never start a program or script. Reading or changing files still needs `/grant`
+- `[ollama] small_model` (`qwen3.5:2b-q4_K_M`, approved and measured 2026-12-29, `docs/memory_policy.md` section 6) answers only when the usual model does not fit. Keep its 3072 MiB limit unless it is measured again
 - Any new action with side effects must go through `AutomationController.propose`/`propose_task`; never add a second approval path
 - `scripts/`: `setup.ps1`, `doctor.py`, `check_ollama.py`, `benchmark.py`, `benchmark_memory_phase15.py`, `check_microphone.py`, `benchmark_speech.py`, `eval_voice_live.py`, `eval_conversation_live.py`, `verify_phase35.py`, `verify_phase4.py`, `verify_phase5.py`, `verify_phase6.py`, `verify_phase7.py` (with `phase7_guided.py`)
 - `tests/`: offline pytest suite (mocked/local-only)

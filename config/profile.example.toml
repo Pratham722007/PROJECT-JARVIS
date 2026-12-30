@@ -1,0 +1,26 @@
+# About you, so JARVIS can use your name and answer questions such as "where do I study?".
+#
+# Copy this file to data/profile.toml and change it there. Git ignores that file, so your details
+# never reach GitHub. Never write real details in this example.
+# JARVIS reads the file when it starts. Do not write passwords, codes or card numbers in it.
+
+name = "Asha"                 # Used in answers; JARVIS still says "Yes, sir?"
+full_name = "Asha Example"
+name_sounds_like = ""         # Optional: a spelling that makes the voice say your name well
+city = "Pune"                 # Your home, also used for the weather
+people = ["Ravi"]             # Names JARVIS should recognize when you say them
+
+# fact: a sentence in your own words.  asks: words in a question that it answers.
+# ai = false keeps it out of the notes for the local AI (it can still be asked for).
+[[about]]
+fact = "I study physics at Example College"
+asks = "study studying college university course"
+
+[[about]]
+fact = "Ravi is my best friend"
+asks = "Ravi best friend friends"
+
+[[about]]
+fact = "I won 2 chess tournaments in 2025"
+asks = "won chess tournaments achievements"
+ai = false

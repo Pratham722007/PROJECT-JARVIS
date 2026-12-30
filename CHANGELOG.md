@@ -31,8 +31,23 @@ All notable changes to PROJECT JARVIS will be documented in this file.
 - "Summarize this page", quizzes, dictation, "repeat that" and "what can you do?".
 - WhatsApp messages, sent only after a separate "send it" (`automation/whatsapp.py`).
 - Common Hindi and mixed Hindi-English requests (`planning/hindi.py`), "Hindi mode" and "English mode".
-- `[ollama] small_model`: a smaller model for times of little memory. Off, because none is installed. The 4 GiB limit of the usual model is unchanged.
+- `[ollama] small_model`: `qwen3.5:2b-q4_K_M` answers when memory is too short for the usual model. Downloaded with the owner's approval and measured: it used 2220 MiB and needs 3 GiB free. The 4 GiB limit of the usual model is unchanged.
 - Page, tab, YouTube and side-by-side control were tried in separate Chrome and Edge test browsers, weather and news on the real services, and the quiz with the local model. The rest was tested with stand-ins only.
+
+### Added at the owner's request on 2026-12-29: opening files
+- "Open my resume", "open the report from Downloads", "open the physics folder" and "open D drive" work for all local drives (`files/finder.py`, `planning/file_requests.py`, `planning/open_files.py`). Programs and scripts are never started this way.
+- "Open DS in it", "there" or "here" looks in the folder that is open, and a plain "open DS" looks there first.
+- "B drive" is a usual mishearing of "D drive" and opens D, which JARVIS says.
+- Fixed: File Explorer windows were never recognized, so opening it waited 15 seconds and reported that it could not verify the window.
+
+### Added at the owner's request on 2026-12-29: the JARVIS screen
+- Background mode shows a small bar above the taskbar and, after "maximize yourself", a big round display (`interfaces/screen.py`, `screen_art.py`). "Close yourself" answers "Okay sir, closing", cancels everything in progress and hides both, the typed window and the tray icon at once; "Hey JARVIS" brings the bar back. No new packages.
+- JARVIS starts with Windows on the owner's laptop, through the existing Startup shortcut.
+- JARVIS reserves about 350 MiB less memory (`main.py` limits numpy to one thread for this program).
+
+### Added at the owner's request on 2026-12-29: a private profile
+- `data/profile.toml` (ignored by Git) tells JARVIS the owner's name, city and other details. It answers questions such as "where do I study?" without the AI and gives the local AI a short note (`personal/profile.py`). `config/profile.example.toml` is a made-up example.
+- Speech recognition expects the names listed under `people`: 12 of 15 test sentences with one name were heard right, in three synthetic voices. Ordinary test commands were still all understood.
 
 ### Fixed after the owner's log of 2026-12-29 ("after some commands it stops working")
 - JARVIS went back to waiting for "Hey JARVIS" after 20 quiet seconds without a word. It now listens for 60 seconds and says "Standing by, sir." The limits of 20 requests and 10 minutes are now 100 and 60 minutes.

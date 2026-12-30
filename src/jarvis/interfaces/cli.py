@@ -24,7 +24,8 @@ from jarvis.core.exceptions import JarvisError, OllamaError
 from jarvis.core.logging_config import get_logger, setup_logging
 from jarvis.diagnostics.health_check import format_report_text, report_to_dict, run_diagnostics
 from jarvis.diagnostics.resources import get_memory_snapshot
-from jarvis.runtime.phrases import strip_address
+from jarvis.personal.profile import FILE_NAME, load_profile, with_names
+from jarvis.runtime.phrases import parse_screen_command, strip_address
 
 logger = get_logger("interfaces.cli")
 
@@ -128,6 +129,7 @@ Examples:
   Open Chrome and search YouTube for Python tutorials
   Start a 25 minute timer
   Create folder Test in study and create note Ideas with 'my first note'
+  Open my resume
   Remind me at 6 pm to call mom
   What is the weather in Delhi?
   How do I switch tabs?"""
@@ -155,6 +157,7 @@ class _CliSessionState:
         self.last_said = ""  # For "repeat that". In memory only.
         self.last_voice: Any = None  # Outcome of the latest /listen (memory only).
         self.runtime: Any = None  # Hands-free runtime while it is on.
+        self.screen: Any = None  # The bar and the big display, in background mode only.
         self._instance: Any = None  # Held while hands-free is on, so only one copy listens.
         self.confirm_timeout_s = 15.0
         self.show: Callable[[str], None] = print  # Where timer notices appear.
@@ -218,6 +221,21 @@ class _CliSessionState:
     def say(self, text: str) -> None:
         if text.strip("\0 \n") and not self.quiet and self._tts is not None and self._tts.enabled:
             self._tts.speak_text(text)
+
+    def change_screen(self, wish: str) -> str:
+        """"Maximize yourself": only JARVIS's own display changes, no other program."""
+        if self.screen is None:
+            return "My screen is there only when you start me with start_jarvis_background.bat."
+        if wish == "hide":
+            self.close_down()
+            return "Okay sir, closing."
+        self.screen.change(wish)
+        return "Back to the small bar." if wish == "small" else "Here I am."
+
+    def close_down(self) -> None:
+        """"Close yourself": disappear and drop everything at once. "Hey JARVIS" is still heard."""
+        self.screen.change("hide")
+        self.cancel_all()
 
     def cancel_plan(self) -> None:
         if self._workflow is not None:
@@ -373,6 +391,7 @@ class _CliSessionState:
                 self.config.tts,
                 self.config.performance,
                 backend=backend,
+                respell=self.assistant.profile.spoken,
             )
         return self._tts
 
@@ -1123,6 +1142,9 @@ def _route_through_automation(
     requests = session.get_requests()
     if not force_simulate and (first := requests.in_progress(text, source)) is not None:
         return True, first.text, first.speech_text
+    if wish := parse_screen_command(text):
+        said = "I would change my own screen." if force_simulate else session.change_screen(wish)
+        return True, said, said
     text = to_english(text) or text
     decision = session.assistant.router.route(text)
     if decision.intent.value in {"stop", "cancel"}:
@@ -1152,6 +1174,12 @@ def _route_through_automation(
     if workflow_reply is not None:
         return True, workflow_reply.text, workflow_reply.speech_text
 
+    if not wanted and (
+        decision.intent.value == "question" or decision.message.startswith("Cannot simulate")
+    ):
+        opened = requests.open_by_name(text, source=source, force_simulate=force_simulate)
+        if opened is not None:
+            return True, opened.text, opened.speech_text
     if not wanted and decision.intent.value == "question" and not force_simulate:
         wanted = everyday.guess(text)
     if wanted:
@@ -1215,7 +1243,8 @@ def _not_understood(name: str, message: str) -> str:
     if len(name.split()) > 4 or " and " in f" {name} ":
         return "I did not understand all of that, so I did nothing. Please ask for one thing."
     hint = message.find("Did you mean")
-    return f"I could not find an app called {name}." + (f" {message[hint:]}" if hint >= 0 else "")
+    more = f" {message[hint:]}" if hint >= 0 else ""
+    return f"I could not find an app or a file called {name}.{more}"
 
 
 def _handle_control_command(args: list[str], session: _CliSessionState) -> str:
@@ -1807,6 +1836,8 @@ def _run_repl(
         wake = wake or config.startup.hands_free
         if note := session.apply_startup():
             print(f"JARVIS: {note}")
+    if assistant.profile.problem:
+        print(f"JARVIS: {assistant.profile.problem}")
     if config.tts.enabled:
         tts_status = session.get_tts().get_status()
         if tts_status is None or not tts_status.ready:
@@ -1848,7 +1879,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     setup_logging(config.logging, config.logs_dir)
     logger.info("Starting %s v%s.", config.application.name, __version__)
 
-    assistant = JarvisAssistant(config, server=server_manager_for(config.ollama))
+    profile = load_profile(config.data_dir / FILE_NAME)
+    config = with_names(config, profile)
+    assistant = JarvisAssistant(
+        config, server=server_manager_for(config.ollama), profile=profile
+    )
 
     try:
         if args.doctor:
@@ -1910,7 +1945,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.background:
             from jarvis.interfaces.background import run_background
 
-            return run_background(config, muted=args.muted)
+            return run_background(config, muted=args.muted, profile=profile)
         return _run_repl(
             assistant, config, wake=args.wake, muted=args.muted, text_only=args.text
         )

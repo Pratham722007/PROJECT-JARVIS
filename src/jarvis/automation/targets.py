@@ -224,7 +224,9 @@ def get_process_app_id(pid: int) -> str:
         return ""
 
 
-def _installed_app_for(hwnd: int, pid: int, title: str, wanted: str | None) -> str | None:
+def _installed_app_for(
+    hwnd: int, pid: int, title: str, wanted: str | None, window_class: str = ""
+) -> str | None:
     import psutil
 
     specs = installed_specs()
@@ -238,7 +240,8 @@ def _installed_app_for(hwnd: int, pid: int, title: str, wanted: str | None) -> s
     window_id, process_id = get_window_app_id(hwnd), get_process_app_id(pid)
     for spec in chosen:
         if window_belongs_to(
-            spec, window_id=window_id, process_id=process_id, exe=exe, title=title, specs=specs
+            spec, window_id=window_id, process_id=process_id, exe=exe, title=title, specs=specs,
+            window_class=window_class,
         ):
             return spec.app_id
     return None
@@ -317,7 +320,9 @@ def inspect_approved_windows(
             if is_web_app_window(hwnd):
                 matched_app = None
         if matched_app is None and installed_wanted and length > 0:
-            matched_app = _installed_app_for(hwnd, pid, title_lower, app_id)
+            matched_app = _installed_app_for(
+                hwnd, pid, title_lower, app_id, get_window_class_name(hwnd)
+            )
         if matched_app is None:
             return True
         if app_id is not None and matched_app != app_id:

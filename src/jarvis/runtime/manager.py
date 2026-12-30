@@ -24,6 +24,7 @@ from jarvis.runtime.phrases import (
     SILENT,
     SessionCommand,
     is_other_phrase,
+    parse_screen_command,
     parse_session_command,
     strip_wake_phrase,
 )
@@ -82,6 +83,7 @@ class VoiceRuntime:
         clock: Callable[[], float] = time.monotonic,
         on_state: Callable[[RuntimeState, str], None] | None = None,
         on_text: Callable[[str, str], None] | None = None,
+        on_called: Callable[[], None] | None = None,
         route_fn: Callable[..., tuple[bool, str, str]] | None = None,
         default_device_fn: Callable[[], str] | None = None,
         confirm_hint: str = "Type the confirmation to approve it.",
@@ -92,6 +94,7 @@ class VoiceRuntime:
         self._clock = clock
         self._on_state = on_state
         self._on_text = on_text
+        self._on_called = on_called  # "Hey JARVIS" was certain.
         self._default_device = default_device_fn
         self._confirm_hint = confirm_hint
         if route_fn is None:
@@ -160,6 +163,21 @@ class VoiceRuntime:
     @property
     def locked(self) -> bool:
         return self._locked
+
+    @property
+    def checking(self) -> bool:
+        """True while it is not certain that a weak match was "Hey JARVIS"."""
+        return self._unsure or (self._checking and not self._dictating())
+
+    def recent_levels(self, count: int) -> list[float]:
+        """How loud the last frames were, oldest first. Numbers only, never sound."""
+        with self._lock:
+            return list(self._levels)[-count:]
+
+    def _was_called(self) -> None:
+        self.counts["wakes"] += 1
+        if self._on_called is not None:
+            self._on_called()
 
     def status_text(self) -> str:
         cut_in = "say Hey JARVIS" if self.config.interruption.voice_interrupt_enabled else "off"
@@ -571,7 +589,8 @@ class VoiceRuntime:
         return min(wake.threshold, wake.check_threshold * (_BUSY_FACTOR if busy else 1.0))
 
     def _wake(self, *, unsure: bool = False) -> None:
-        self.counts["checked" if unsure else "wakes"] += 1
+        if unsure:
+            self.counts["checked"] += 1
         self._new_turn()
         self._unsure = unsure
         self._unsure_audio = list(self._ring) if unsure else []
@@ -582,6 +601,8 @@ class VoiceRuntime:
             lead_in=list(self._ring),
         )
         self._ring.clear()
+        if not unsure:
+            self._was_called()
 
     def _capture_frame(self, frame: Any, state: RuntimeState) -> None:
         if state is S.AWAITING_CONFIRMATION and not self._pending_approval():
@@ -597,8 +618,8 @@ class VoiceRuntime:
                 if len(self._unsure_audio) > 2 * self._ring.maxlen:
                     self._wake()  # A new, clear call during other speech.
                     return
-                self.counts["wakes"] += 1
                 self._unsure, self._unsure_audio = False, []
+                self._was_called()
         dictating = state is not S.WAKE_DETECTED and self._dictating()
         if dictating and self.capture.speech_ms and (
             self.capture.frames_ms >= _DICTATION_PART_S * 1000
@@ -714,11 +735,12 @@ class VoiceRuntime:
         found, rest = strip_wake_phrase(transcript, allow_lead_in=after_wake)
         if unsure and not found:
             return ""
-        if unsure:
-            self.counts["wakes"] += 1
         if found:
             self._heard_only_wake = not rest
             self._checking = self._checking and not rest
+        if unsure:
+            self._was_called()
+        if found:
             return rest
         if after_wake and self.config.wake_word.verify_phrase:
             if is_other_phrase(transcript):
@@ -753,6 +775,11 @@ class VoiceRuntime:
                 return AssistantReply(text="", source="policy", mode="cancelled")
             self._tell("You", transcript)
             ending = None if self._dictating() else parse_session_command(transcript)
+            if ending is None and not self._dictating() and self.session.screen is not None and (
+                parse_screen_command(transcript) == "hide"
+            ):
+                ending = SessionCommand.CLOSE_SCREEN
+                self.session.close_down()
             if ending is not None:
                 spoken = _FAREWELLS[ending]
                 return AssistantReply(text=spoken, source="deterministic", mode="control")
@@ -855,7 +882,7 @@ class VoiceRuntime:
             self.pause()
         elif ending is SessionCommand.MUTE_MIC:
             self.mute()
-        elif ending is SessionCommand.END:
+        elif ending in {SessionCommand.END, SessionCommand.CLOSE_SCREEN}:
             self._rest()
         else:
             self._listen_or_rest()
@@ -990,6 +1017,7 @@ def _join(frames: list[Any]) -> Any:
 _FAREWELLS = {
     SessionCommand.END: "Understood, sir.",
     SessionCommand.STOP_SPEAKING: "",
+    SessionCommand.CLOSE_SCREEN: "Okay sir, closing.",
     SessionCommand.PAUSE: "Pausing, sir. Use the JARVIS icon to resume.",
     SessionCommand.MUTE_MIC: (
         "Muting the microphone, sir. I cannot hear you until you unmute it from the JARVIS icon."

@@ -14,13 +14,16 @@ from jarvis.core.config import JarvisConfig
 from jarvis.core.logging_config import get_logger
 from jarvis.interfaces.cli import _CliSessionState
 from jarvis.interfaces.control_window import ControlWindow, WindowModel
-from jarvis.interfaces.tray import LOOKS, MenuItem, TrayIcon
+from jarvis.interfaces.screen import HIDDEN, Screen
+from jarvis.interfaces.tray import LOOKS, MenuItem, TrayIcon, show_running_copy
+from jarvis.personal.profile import Profile
 from jarvis.runtime.lifecycle import StartWithWindows, already_listening
 from jarvis.runtime.state import RuntimeState
 
 logger = get_logger("interfaces.background")
 
 S = RuntimeState
+_DEAF = {S.STOPPED, S.STARTING, S.PAUSED, S.MUTED, S.ERROR}
 
 
 class BackgroundApp:
@@ -33,11 +36,16 @@ class BackgroundApp:
         session: Any = None,
         tray_factory: Any = TrayIcon,
         window_factory: Any = ControlWindow,
+        screen_factory: Any = Screen,
         startup: StartWithWindows | None = None,
+        profile: Profile | None = None,
     ) -> None:
         self.config = config
         self.session = session or _CliSessionState(
-            config, JarvisAssistant(config, server=server_manager_for(config.ollama))
+            config,
+            JarvisAssistant(
+                config, server=server_manager_for(config.ollama), profile=profile
+            ),
         )
         self.session.confirm_timeout_s = float(config.background.confirmation_timeout_seconds)
         self.events: queue.Queue[str] = queue.Queue()
@@ -47,8 +55,12 @@ class BackgroundApp:
         self.startup = startup or StartWithWindows(config.project_root)
         self._window_factory = window_factory
         self.window: Any = None
+        self.screen = screen_factory(
+            lambda: self.session.runtime, menu=self.menu, on_type=self.open_window,
+            on_close=self.session.close_down, on_change=self._screen_changed,
+        )
         self.tray = tray_factory(
-            menu=self.menu, on_open=self.open_window, on_stop=self.emergency_stop,
+            menu=self.menu, on_open=self._show_screen, on_stop=self.emergency_stop,
             on_away=self._away, on_back=self._back, on_end=self.request_exit,
             hotkey=config.interruption.stop_hotkey_enabled,
         )
@@ -58,6 +70,12 @@ class BackgroundApp:
     def open_window(self) -> None:
         self.events.put("open")
 
+    def _show_screen(self) -> None:
+        if self.session.screen is None:
+            self.open_window()  # It could not start, so there is still something to use.
+        else:
+            self.screen.change("show")
+
     def request_exit(self) -> None:
         self.events.put("exit")
 
@@ -65,8 +83,23 @@ class BackgroundApp:
         self.session.stop_all()
         self.model.write("JARVIS: Stopped. Live control is off.\n")
 
+    def _screen_changed(self) -> None:
+        """"Close yourself" takes everything away: the typed window and the icon as well."""
+        if self.screen.model.shape == HIDDEN:
+            self.events.put("close")
+        self._show_or_hide_icon()
+
+    def _show_or_hide_icon(self) -> None:
+        runtime = self.session.runtime
+        # While it cannot hear "Hey JARVIS", the icon is the only way back, so it stays.
+        deaf = runtime is None or runtime.state in _DEAF
+        self.tray.set_visible(deaf or self.screen.model.shape != HIDDEN)
+
     def _notice(self, text: str) -> None:
         self.model.write(text.replace("\a", "") + "\n")
+        tts = self.session._tts
+        if self.screen.model.shape == HIDDEN and tts is not None and tts.enabled:
+            return  # Closed: a reminder is spoken, and no window opens.
         self.open_window()
 
     def _away(self) -> None:
@@ -81,6 +114,8 @@ class BackgroundApp:
 
     def _state_changed(self, state: RuntimeState, detail: str) -> None:
         self.tray.set_state(state)
+        self._show_or_hide_icon()
+        self.screen.refresh()
         if detail:
             self.model.write(f"JARVIS: {detail}\n")
         if state is S.AWAITING_CONFIRMATION:
@@ -98,7 +133,10 @@ class BackgroundApp:
         starts = self.startup.is_ours()
         return [
             MenuItem(LOOKS[state][0]),
-            MenuItem("Open JARVIS window", self.open_window),
+            MenuItem("Type to JARVIS", self.open_window),
+            MenuItem("Show JARVIS", self._show_screen)
+            if self.screen.model.shape == HIDDEN
+            else MenuItem("Close until I say Hey JARVIS", self.session.close_down),
             None,
             MenuItem("Listen now", None if paused else runtime.listen_now),
             MenuItem("Stop speaking", runtime.stop_speaking),
@@ -136,12 +174,17 @@ class BackgroundApp:
     def run(self, *, muted: bool = False) -> int:
         muted = muted or self.config.background.start_muted
         if already_listening():
+            if show_running_copy():
+                return 0  # It was only closed, so it shows itself again.
             return _refuse("JARVIS is already listening in another window or in the background.")
         if not self.tray.start():
             return _refuse("The tray icon could not start, so background mode was not started.")
+        if self.screen.start():
+            self.session.screen = self.screen
         try:
             ok, message = self.session.start_hands_free(
                 muted=muted, on_text=self._heard, on_state=self._state_changed,
+                on_called=self.screen.called,
                 confirm_hint="Type the confirmation in the JARVIS window.",
             )
             if not ok:
@@ -155,6 +198,7 @@ class BackgroundApp:
         finally:
             self._close_window()
             self.session.close()
+            self.screen.stop()
             self.tray.stop()
 
     def _loop(self) -> None:
@@ -194,5 +238,7 @@ def _refuse(message: str) -> int:
     return 1
 
 
-def run_background(config: JarvisConfig, *, muted: bool = False) -> int:
-    return BackgroundApp(config).run(muted=muted)
+def run_background(
+    config: JarvisConfig, *, muted: bool = False, profile: Profile | None = None
+) -> int:
+    return BackgroundApp(config, profile=profile).run(muted=muted)

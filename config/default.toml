@@ -24,7 +24,7 @@ keep_alive = "2m"
 auto_start = true
 # A smaller installed model that answers when memory is too short for the one above.
 # Empty means off. JARVIS never downloads a model by itself.
-small_model = ""
+small_model = "qwen3.5:2b-q4_K_M"
 
 [performance]
 monitor_resources = true
@@ -41,7 +41,8 @@ tts_min_available_mb = 384
 maximum_parallel_requests = 1
 preload_model = false
 max_history_messages = 10
-# Free memory the small model needs before it is loaded. An estimate: measure it first.
+# Free memory the small model needs before it is loaded. It used 2220 MiB when measured on
+# 2026-12-29, so about 850 MiB stays free for Windows.
 small_model_min_free_mb = 3072
 
 [speech]

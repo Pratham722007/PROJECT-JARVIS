@@ -26,12 +26,15 @@ from jarvis.online import calendar, news, weather
 from jarvis.personal.reminders import ReminderClock
 from jarvis.personal.store import PersonalStore
 from jarvis.personal.when import say_day, say_time, say_when, take_when
+from jarvis.personal.words import content_words, to_you
+from jarvis.planning.open_files import OpenFiles
 from jarvis.planning.spoken import (
     PROMPT_APPS,
     WINDOW_KINDS,
     WRITE_PLACES,
     SpokenAction,
     _tidy_end,
+    is_harmless_request,
     place_id,
     tidy,
 )
@@ -61,11 +64,6 @@ _SECRET_RE = re.compile(
 )
 _ASKED_RE = re.compile(r"^\W*(?:please\s+|jarvis\W+)*(?:can|could|would|will)\s+(?:you|we)\b",
                        re.IGNORECASE)
-_STOPWORDS = set(
-    "a an the is are was were be do does did i me my mine we our you your what when where who "
-    "which whose how much many of to in on at for from by with and or that this it about tell "
-    "remember told said say know again have has had will would can could should".split()
-)
 
 # (method, asks for something to be done, pattern). The first match wins.
 _RULES: tuple[tuple[str, bool, str], ...] = (
@@ -270,7 +268,8 @@ _SHORTCUT_RULES = frozenset({
 _SHORTCUT_KINDS = (WINDOW_KINDS - {"close_application"}) | {"search", "play", "pause", "resume"}
 
 ABILITIES = (
-    "I can open, close and arrange apps, search the web, and play songs and videos. "
+    "I can open, close and arrange apps, open your files and folders, and search the web. "
+    "I can play songs and videos. "
     "I can scroll pages, switch tabs, and change volume and brightness. "
     "I can set reminders and alarms, keep your list, and remember facts. "
     "I can tell you the weather, the news and what you have today. "
@@ -296,6 +295,7 @@ class EverydayRequests:
         store: PersonalStore | None = None,
         desktop: DesktopProtocol | None = None,
         messenger: MessengerProtocol | None = None,
+        files: OpenFiles | None = None,
         now: Callable[[], datetime] = datetime.now,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -309,6 +309,7 @@ class EverydayRequests:
         self.desktop = desktop or RealDesktop(windows, stopped=lambda: self._halted)
         self.messenger = messenger or RealWhatsApp(windows, stopped=lambda: self._halted)
         self.clock = ReminderClock(self.store, self._remind_now, now=now)
+        self.files = files or OpenFiles(session, clock=clock)
         self.dictating = ""  # The place dictated text goes to, "" when dictation is off.
         self.quiz: Quiz | None = None
         self._quiz_until = 0.0
@@ -348,6 +349,7 @@ class EverydayRequests:
 
     def end_modes(self) -> None:
         self.dictating, self.quiz, self._question = "", None, None
+        self.files.forget()
 
     def back_from_lock(self) -> None:
         held, self._held = self._held, []
@@ -394,7 +396,7 @@ class EverydayRequests:
             when, left = take_when(said, self._now(), morning=kind == "alarm")
             if self._clock() <= until and when is not None and not left:
                 return self._save_reminder(kind, about, when, source, False)
-        return None
+        return self.files.answer(said, source)
 
     def match(self, text: str) -> tuple[str, bool, re.Match[str]] | None:
         for core in _core(text):
@@ -411,12 +413,26 @@ class EverydayRequests:
             return self._run_shortcut(shortcut, source, force_simulate)
         found = self.match(text)
         if found is None:
-            return self._recall(text)
+            return (
+                self._open_file(text, source, force_simulate, sure=True)
+                or self._recall(text) or self._from_profile(text)
+            )
         name, acts, m = found
         if acts and text.strip().endswith("?") and not _ASKED_RE.match(text):
             return None  # "Lock the laptop?" is not clearly a request.
         self._halted = False
         return getattr(self, f"_do_{name}")(m, source, force_simulate)
+
+    def _open_file(self, text: str, source: str, simulate: bool, *, sure: bool) -> Reply:
+        if text.strip().endswith("?") and not _ASKED_RE.match(text):
+            return None
+        return self.files.handle(_core(text), source, simulate, sure=sure)
+
+    def open_by_name(self, text: str, *, source: str, force_simulate: bool = False) -> Reply:
+        """"Open my resume": no app has that name, so it may be a file or a folder."""
+        if len(text.split()) > 12 or not is_harmless_request(text):
+            return None
+        return self._open_file(text, source, force_simulate, sure=False)
 
     def _propose(
         self, action: str, preview: str, run: Callable[[], ExecutionResult], source: str,
@@ -498,7 +514,9 @@ class EverydayRequests:
             if not ok:
                 return "You have too many reminders. Please cancel some first."
             self.start()
-            return f"The alarm is set {at}." if alarm else f"I will remind you {at}: {_you(about)}."
+            if alarm:
+                return f"The alarm is set {at}."
+            return f"I will remind you {at}: {to_you(about)}."
 
         return self._save(
             f"{'set an alarm' if alarm else 'remind you'} {at}: {about}", _edit, source, simulate
@@ -510,7 +528,7 @@ class EverydayRequests:
         if not rows:
             return WorkflowReply("You have no reminders or alarms.")
         lines = [
-            f"{_you(r['text']) if r.get('kind') != 'alarm' else 'Alarm'}, "
+            f"{to_you(r['text']) if r.get('kind') != 'alarm' else 'Alarm'}, "
             f"{say_when(datetime.fromisoformat(r['due']), now, r.get('repeat', ''))}"
             for r in rows
         ]
@@ -543,7 +561,7 @@ class EverydayRequests:
             hits = [
                 r for r in rows
                 if (clock_time and r["due"][11:16] == clock_time)
-                or _content(about) and _content(about) <= _content(r["text"])
+                or content_words(about) and content_words(about) <= content_words(r["text"])
             ]
         else:
             hits = rows
@@ -558,7 +576,7 @@ class EverydayRequests:
                 reminders=[r for r in d["reminders"] if (r["text"], r["due"]) not in gone]
             ))
             return f"Cancelled {len(gone)} {kind}s." if len(gone) > 1 else (
-                f"Cancelled the {kind}{'' if kind == 'alarm' else ': ' + _you(gone[0][0])}."
+                f"Cancelled the {kind}{'' if kind == 'alarm' else ': ' + to_you(gone[0][0])}."
             )
 
         return self._save(f"cancel {len(gone)} {kind}(s)", _edit, source, simulate)
@@ -608,7 +626,8 @@ class EverydayRequests:
         want = (m["x"] or m["x2"]).strip()
         items = [r["text"] for r in self.store.read(lambda d: list(d["todo"]))]
         exact = [i for i in items if squash(i) == squash(want)]
-        hits = exact[:1] or [i for i in items if _content(want) and _content(want) <= _content(i)]
+        words = content_words(want)
+        hits = exact[:1] or [i for i in items if words and words <= content_words(i)]
         if not hits:
             return WorkflowReply(f"{want} is not on your list.")
         if len(hits) > 1:
@@ -657,7 +676,10 @@ class EverydayRequests:
             ("City", [data["city"]] if data["city"] else []),
         ):
             lines += [f"{title}:", *(f"  - {r}" for r in rows or ["nothing"])]
-        return "\n".join([*lines, "To erase all of it: /saved erase"])
+        lines.append("To erase all of it: /saved erase")
+        if self.session.assistant.profile.name:
+            lines.append("Your profile is a separate file you can edit: data/profile.toml")
+        return "\n".join(lines)
 
     def erase_everything(self) -> str:
         empty = {"reminders": [], "todo": [], "facts": [], "shortcuts": {}, "city": ""}
@@ -676,7 +698,7 @@ class EverydayRequests:
             today = self._now().date().isoformat()
             if not self.store.add("facts", {"text": fact, "on": today}):
                 return "I am keeping too many facts already. Please let me forget some."
-            return f"I will remember that {_you(fact)}."
+            return f"I will remember that {to_you(fact)}."
 
         return self._save(f"remember: {fact}", _edit, source, simulate)
 
@@ -691,23 +713,27 @@ class EverydayRequests:
             when = "today" if gap == 0 else "yesterday" if gap == 1 else say_day(day, self._now())
         except (KeyError, TypeError, ValueError):
             when = "before"
-        return f"You told me {when}: {_you(row['text'])}."
+        return f"You told me {when}: {to_you(row['text'])}."
 
     def _do_facts(self, m: Any, source: str, simulate: bool) -> Reply:
         rows = self._facts()
         if not rows:
+            if known := self._from_profile("who am I"):
+                return known
             return WorkflowReply("You have not asked me to remember anything yet.")
-        told = [_you(r["text"]) for r in rows]
+        told = [to_you(r["text"]) for r in rows]
         return WorkflowReply(
             "\n".join(["I remember:", *(f"  - {t}" for t in told)]),
             f"I remember {len(told)}. " + ". ".join(told[-5:]) + ".",
         )
 
     def _do_fact_about(self, m: Any, source: str, simulate: bool) -> Reply:
-        want = _content(m["x"])
-        rows = [r for r in self._facts() if want and want <= _content(r["text"])]
+        want = content_words(m["x"])
+        rows = [r for r in self._facts() if want and want <= content_words(r["text"])]
         if not rows:
-            return WorkflowReply(f"You have not told me anything about {_you(m['x'])}.")
+            if known := self._from_profile(f"tell me about {m['x']}"):
+                return known
+            return WorkflowReply(f"You have not told me anything about {to_you(m['x'])}.")
         return WorkflowReply(" ".join(self._told(r) for r in rows[-3:]))
 
     def _recall(self, text: str) -> Reply:
@@ -716,14 +742,24 @@ class EverydayRequests:
         if not re.match(r"^(?:when|what|where|who|which|how|do|did|is|am)\b.*\b(?:my|i|our)\b",
                         core, re.IGNORECASE):
             return None
-        want = _content(core)
-        rows = [r for r in self._facts() if want and want <= _content(r["text"])]
+        want = content_words(core)
+        rows = [r for r in self._facts() if want and want <= content_words(r["text"])]
         return WorkflowReply(self._told(rows[-1])) if rows else None
 
+    def _from_profile(self, text: str) -> Reply:
+        """'Where do I study?': answer from the owner's private profile file, without the AI."""
+        profile = self.session.assistant.profile
+        said = next((a for core in _core(text) if (a := profile.answer(core))), "")
+        return WorkflowReply(said) if said else None
+
     def _do_forget(self, m: Any, source: str, simulate: bool) -> Reply:
-        want = _content(m["x"])
-        hits = [r for r in self._facts() if want and want <= _content(r["text"])]
+        want = content_words(m["x"])
+        hits = [r for r in self._facts() if want and want <= content_words(r["text"])]
         if not hits:
+            if any(want & f.asks for f in self.session.assistant.profile.facts):
+                return WorkflowReply(
+                    "That is in your profile. You can take it out of the file data/profile.toml."
+                )
             return WorkflowReply("I am not keeping anything like that.")
         if len(hits) > 1:
             return WorkflowReply(
@@ -1323,11 +1359,12 @@ class EverydayRequests:
         )
         if place is None:
             return None  # "the temperature of the sun" is a question for the AI.
-        where = (place["p"] or "").strip() or self.store.read(lambda d: d["city"]) or (
+        home = self.store.read(lambda d: d["city"]) or self.session.assistant.profile.city or (
             self.config.online.city
         )
+        where = (place["p"] or "").strip() or home
         if re.fullmatch(r"(?:my|this) (?:city|place|area)|here", where):
-            where = self.store.read(lambda d: d["city"]) or self.config.online.city
+            where = home
         if not where:
             return WorkflowReply(
                 "Which city? Say for example: weather in Delhi. Or once: my city is Delhi."
@@ -1451,24 +1488,6 @@ class EverydayRequests:
 
 
 # --- Wording -----------------------------------------------------------------------------------
-
-_FLIP = {
-    "i": "you", "me": "you", "my": "your", "mine": "yours", "myself": "yourself", "am": "are",
-    "we": "you", "our": "your", "i'm": "you are", "i've": "you have", "i'll": "you will",
-}
-
-
-def _you(text: str) -> str:
-    """"my exam is on Friday" becomes "your exam is on Friday"."""
-    out = re.sub(r"\b(i'm|i've|i'll|i|me|my|mine|myself|we|our)\b",
-                 lambda m: _FLIP[m.group(0).lower()], text.strip(" ."), flags=re.IGNORECASE)
-    return re.sub(r"\byou am\b", "you are", out)
-
-
-def _content(text: str) -> set[str]:
-    words = re.findall(r"\w+", re.sub(r"'s\b", "", text.lower()))
-    return {re.sub(r"s$", "", w) if len(w) > 3 else w for w in words if w not in _STOPWORDS}
-
 
 def _and(items: list[str]) -> str:
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"

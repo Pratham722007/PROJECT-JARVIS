@@ -117,15 +117,15 @@ Microphone capture, push-to-talk audio, Whisper/Piper installation, spoken outpu
 - [docs/phase_7_testing.md](docs/phase_7_testing.md) — the guided test and every test mode
 - [docs/everyday_commands.md](docs/everyday_commands.md) — everything you can say, with examples
 - [docs/future_tasks.md](docs/future_tasks.md) — suggestions for what JARVIS should learn next
-- [docs/chatgpt_handoff.md](docs/chatgpt_handoff.md) — short handoff summary: work done, evidence, and open items
+- [docs/chatgpt_handoff.md](docs/chatgpt_handoff.md) — everything JARVIS can do, what is proven and what is open; made to give to ChatGPT
 
 ### Hands-free "Hey JARVIS" (Phase 7)
-Double-click `start_jarvis_background.bat`, or use the terminal:
+Double-click `start_jarvis_background.bat` for the small bar, the big display ("maximize yourself") and no terminal. Or use the terminal:
 ```powershell
 .\run_jarvis.bat
 ```
 It starts listening, speaking and with desktop control on. Everyday actions run at once; file changes ask for `/confirm`. Add `--text` for typing only.
-Say "Hey JARVIS", wait for "Yes, sir?", then ask. [What you can say](docs/everyday_commands.md): open or close any installed app, search, play a song, write text, set reminders, control the open page, ask for the weather. Test it with your own voice:
+Say "Hey JARVIS", wait for "Yes, sir?", then ask. [What you can say](docs/everyday_commands.md): open or close any installed app, open your files and folders, search, play a song, write text, set reminders, control the open page, ask for the weather. Test it with your own voice:
 ```powershell
 .\.venv\Scripts\python.exe scripts\verify_phase7.py --mode live-suite
 ```

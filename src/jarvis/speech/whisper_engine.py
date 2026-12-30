@@ -35,7 +35,7 @@ _SOUND_TAGS_RE = re.compile(r"(?:\s*(?:\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪)[\s.]*
 # Whisper normally processes 30 s (1500 steps) however short the clip is. 768 steps cover 15.4 s.
 _SHORT_AUDIO_S = 13.0
 _SHORT_AUDIO_CONTEXT = 768
-_PROMPT_CONTEXT = 64  # Room for the example words; 0 would silently discard them.
+_PROMPT_CONTEXT = 128  # Room for the example words; 0 would silently discard them.
 _ENGINE_BINARY_NAMES = ("whisper-cli.exe", "whisper-cli")
 
 

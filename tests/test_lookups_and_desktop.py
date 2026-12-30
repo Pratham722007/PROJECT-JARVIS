@@ -228,7 +228,10 @@ def test_the_small_model_answers_only_when_the_usual_one_does_not_fit(
     assert ai.used == ([] if used is None else [used, used])
 
 
-def test_the_small_model_is_off_and_never_goes_below_the_critical_limit() -> None:
+def test_the_small_model_is_the_backup_and_never_goes_below_the_critical_limit() -> None:
     cfg = load_config()
-    assert cfg.ollama.small_model == ""
+    assert cfg.ollama.model == "qwen3.5:4b"  # Still the usual one.
+    assert cfg.ollama.small_model == "qwen3.5:2b-q4_K_M"
+    # Room for what it used when measured, and for Windows.
+    assert cfg.performance.small_model_min_free_mb >= 2220 + cfg.performance.min_warm_headroom_mb
     assert cfg.performance.small_model_min_free_mb >= cfg.performance.memory_critical_mb

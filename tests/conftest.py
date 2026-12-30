@@ -27,13 +27,16 @@ def _set_default(monkeypatch: pytest.MonkeyPatch, cls: type, **defaults: object)
 def _never_touch_the_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests never read the real Start menu, start a program, press a key or reach Word."""
     from jarvis.automation import apps, desktop, launcher, windows, writer
+    from jarvis.files import finder
 
     def _refuse(*_a: object, **_k: object) -> None:
         raise AssertionError("A test tried to act on the real desktop.")
 
     monkeypatch.setattr(apps.InstalledApps, "warm", lambda self: None)
     _set_default(monkeypatch, apps.InstalledApps, reader=lambda: [])
-    _set_default(monkeypatch, launcher.RealLauncher, popen=_refuse)
+    _set_default(monkeypatch, launcher.RealLauncher, popen=_refuse, opener=_refuse, raiser=_refuse)
+    monkeypatch.setattr(launcher, "_explorer_windows", lambda: [])
+    _set_default(monkeypatch, finder.FileFinder, drives=lambda: [], known=lambda: {})
     _set_default(monkeypatch, writer.RealTextWriter, popen=_refuse)
     monkeypatch.setattr(
         windows, "subprocess", SimpleNamespace(Popen=_refuse, DEVNULL=subprocess.DEVNULL)

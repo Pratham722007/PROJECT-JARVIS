@@ -41,7 +41,21 @@ $env:JARVIS_MEMORY_WARNING_MB = "4096"   # default / rollback value
 ```
 For permanent personal overrides, place `[performance]` keys in gitignored `config/local.toml`.
 
-## 6. Small model for times of little memory (2026-12-29, off)
-`[ollama] small_model` may name a smaller installed model. It answers only when the usual model is not loaded and its 4 GiB limit refuses it. The small model then has its own limit, `[performance] small_model_min_free_mb`. The default of 3072 MiB is an **estimate, not a measurement**. It can never be set below `memory_critical_mb`, and the 4 GiB limit of the usual model is unchanged.
+## 6. Small model for times of little memory (on since 2026-12-29)
+`[ollama] small_model = "qwen3.5:2b-q4_K_M"` answers only when the usual model is not loaded and its 4 GiB limit refuses it. The 4 GiB limit of the usual model is unchanged. The owner approved the download (Ollama library, 1.95 GB, Apache 2.0).
 
-No small model is installed: the owner decided on 2026-12-29 not to download one for now. Before turning it on, measure how much memory it really uses.
+Measured on 2026-12-29 with eight short questions, one run, context 2048:
+
+| | Result |
+| :--- | :--- |
+| Free memory before | 3150 MiB |
+| Most memory used | 2220 MiB |
+| Lowest free memory | 930 MiB |
+| First answer, with loading | 12.9 s |
+| Later answers | 1.9 to 8.3 s, first word after 1 s |
+
+Its own limit is `[performance] small_model_min_free_mb = 3072`. That leaves about 850 MiB for Windows. It can never be set below `memory_critical_mb`. Below 3 GiB of free memory, AI questions are still refused.
+
+It is less reliable than the usual model. In this test it gave a wrong detail about Shakespeare and mentioned an earlier chat that never happened.
+
+To turn it off, set `small_model = ""` under `[ollama]` in `config/local.toml`. To remove it from the laptop: `ollama rm qwen3.5:2b-q4_K_M`.

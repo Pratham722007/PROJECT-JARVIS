@@ -58,11 +58,40 @@ def is_other_phrase(transcript: str) -> bool:
 SILENT = "\0"  # A spoken answer that says nothing, for example after each dictated part.
 
 
+_SELF = r"(?:your ?sel(?:f|ves)|jarvis|(?:your|the jarvis|jarvis) (?:screen|window|display))"
+_SCREEN: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("big", re.compile(
+        rf"(?:maximi[sz]e|enlarge|expand) {_SELF}|make {_SELF} (?:big|bigger|large|larger|full ?"
+        rf"screen)|(?:open|show) {_SELF} (?:big|in full|full ?screen|fully)|"
+        r"(?:become|get|go) (?:big|bigger|full ?screen)"
+    )),
+    ("small", re.compile(
+        rf"(?:minimi[sz]e|shrink) {_SELF}|make {_SELF} (?:small|smaller)|"
+        r"(?:become|get|go) (?:small|smaller)"
+    )),
+    # "Clothes yourself" is how speech recognition may write it.
+    ("hide", re.compile(rf"(?:close|clothes|hide|dismiss) {_SELF}")),
+    ("show", re.compile(rf"(?:open|show|unhide|reopen) {_SELF}|(?:come back|show up)")),
+)
+
+
+def parse_screen_command(text: str) -> str:
+    """"big", "small", "hide" or "show" when the whole sentence is about JARVIS's own screen."""
+    clean = re.sub(r"[^\w\s]", " ", strip_address(text).lower().replace("’", ""))
+    clean = re.sub(r"^(?:(?:please|can|could|will|would|you|now|and|ok|okay|just)\s+)+", "",
+                   " ".join(clean.split()))
+    short = re.sub(r"(?: (?:please|now|sir|again|jarvis))+$", "", clean)
+    return next(
+        (wish for said in (clean, short) for wish, rx in _SCREEN if rx.fullmatch(said)), ""
+    )
+
+
 class SessionCommand(StrEnum):
     END = "end"
     STOP_SPEAKING = "stop_speaking"
     PAUSE = "pause"
     MUTE_MIC = "mute_mic"
+    CLOSE_SCREEN = "close_screen"
 
 
 _THANKS = r"(?:(?:ok|okay|no|thanks|thank you)[, ]+)*"

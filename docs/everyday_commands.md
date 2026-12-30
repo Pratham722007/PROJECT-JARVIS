@@ -27,6 +27,35 @@ Say "Hey JARVIS", wait for "Yes, sir?", then speak normally. Extra words such as
 - Everything is kept in `data/personal.json` on this laptop only. `/saved` shows it. Erasing all of it, the whole list or all facts asks for a typed `/confirm`.
 - Shortcuts can open, arrange and search things, play music, set volume or brightness and read news or weather. They cannot close, send, write or lock.
 
+## JARVIS itself
+"maximize yourself", "minimize yourself", "close yourself" (it keeps listening) and "Hey JARVIS" to bring it back. This works when JARVIS runs in the background, see [background mode](background_mode.md).
+
+## About you
+| What | Examples |
+| :--- | :--- |
+| Yourself | "who am I?", "what do you know about me?", "where do I live?" |
+| Your details | "where do I study?", "who is my best friend?", "what are my projects?" |
+
+- These answers come from `data/profile.toml`, a private file that Git ignores. They need no AI, so they also work when memory is low. `config/profile.example.toml` shows how to write one.
+- JARVIS still says "Yes, sir?". It uses your city for the weather and a short part of the file for AI answers. The AI runs on this laptop.
+- After changing the file, restart JARVIS.
+
+## Files, folders and drives
+| What | Examples |
+| :--- | :--- |
+| A file | "open my resume", "open the file biology notes", "open budget dot xlsx" |
+| In one place | "open the report from Downloads", "open lecture 3 in the physics folder", "open D drive and open the physics folder" |
+| By type | "open the PDF unit 2 notes", "open project report in Word", "open the photo beach" |
+| A folder or drive | "open Downloads", "open the physics folder", "open D drive" |
+
+- It opens in the app you normally use for that kind of file. You do not need the exact name.
+- If several files fit, JARVIS lists up to four. Answer "the second one", "the one in Downloads" or "the newest".
+- After opening a folder or drive you can go on inside it: "open D drive", then "open DS in it" or just "open DS". "It" is the folder in front in File Explorer, or the last one JARVIS opened in the past 15 minutes.
+- Saying "file" or "folder" helps when an app has a similar name.
+- The first search takes a few seconds, because JARVIS reads the file names on all drives.
+- It never starts programs or scripts this way. Programs and shortcuts are shown in their folder, scripts open as text.
+- Hidden items, Windows' own folders and installed programs are not searched.
+
 ## Pages, tabs, music and screen
 | What | Examples |
 | :--- | :--- |
@@ -53,7 +82,7 @@ Say "Hey JARVIS", wait for "Yes, sir?", then speak normally. Extra words such as
 | Dictation | "start dictation in Word", speak, "stop dictation"; "new line" and "new paragraph" work |
 | Again, and help | "repeat that", "what can you do?" |
 
-- Summaries and quizzes use the local AI, so they need about 4 GiB of free memory.
+- Summaries and quizzes use the local AI, so they need about 3 GiB of free memory. Between 3 and 4 GiB a smaller, less accurate model answers.
 - For your own notes, first type `/grant notes <full folder path> read_content`.
 - To connect a calendar, copy its private `.ics` address (Google Calendar: Settings, your calendar, "Secret address in iCal format") into `config/local.toml`:
   ```toml
@@ -69,7 +98,7 @@ Say "write to Mom on WhatsApp: I will be late". JARVIS writes it and reads it ba
 "Chrome kholo", "gaana bajao", "awaaz kam karo", "neeche scroll karo", "Delhi ka mausam kaisa hai", "shaam 6 baje yaad dilana medicine lena". For Hindi speech say "Hindi mode" first, and "English mode" to go back. Answers stay in English.
 
 ## Not tried in real use yet
-Tested only with stand-ins: WhatsApp, closing apps, "send it", save/copy/paste/undo, next and previous song, lock, reopening a tab, dictation and Hindi with a real voice, and a real calendar. Page, tab, YouTube and side-by-side control were tried in separate test browsers. Watch the screen the first time you use each one.
+Opening a drive was confirmed by you; other files and folders were found on the real drives but not yet opened on your screen. Tested only with stand-ins: WhatsApp, closing apps, "send it", save/copy/paste/undo, next and previous song, lock, reopening a tab, dictation and Hindi with a real voice, and a real calendar. Page, tab, YouTube and side-by-side control were tried in separate test browsers. Watch the screen the first time you use each one.
 
 ## Good to know
 - After each answer JARVIS listens for 60 seconds, so you can go on without "Hey JARVIS". Then it says "Standing by, sir." From that moment, say "Hey JARVIS" first.
@@ -84,7 +113,7 @@ Tested only with stand-ins: WhatsApp, closing apps, "send it", save/copy/paste/u
 - "Installed apps" means the apps in your Start menu. `/control apps` lists the original fixed ones only.
 - "play ... on YouTube" searches YouTube. Then say "play the first video".
 - One request can last 15 seconds. For longer text, use dictation.
-- Text the local AI writes takes about 40 seconds and needs about 4 GiB of free memory.
+- Text the local AI writes takes about 40 seconds and needs about 3 GiB of free memory.
 - "don't open Word" and "how do I open Word?" do nothing to Word.
 - Closing works like the X button and is never forced. If an app asks whether to save, JARVIS says it is still open and you answer on the screen.
 - If an app has several windows, "close Chrome" closes none of them and asks which. Closing a browser window closes all its tabs.

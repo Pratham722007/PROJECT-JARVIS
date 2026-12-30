@@ -77,9 +77,16 @@ def test_ollama_starts_only_for_an_ai_question_and_says_so() -> None:
     assert server.stops == 1
 
 
-def test_ollama_is_not_started_when_memory_is_too_low_for_the_model() -> None:
+@pytest.mark.parametrize(("small", "free_gib"), [("", 3.9), ("tiny", 2.9)])
+def test_ollama_is_not_started_when_memory_is_too_low_for_any_model(
+    small: str, free_gib: float
+) -> None:
     server = _Server(lambda: None)
-    reply = _assistant(_AI(), server, free_gib=3.0).handle_input("What is gravity?")
+    assistant = _assistant(_AI(), server, free_gib=free_gib)
+    assistant.config = replace(
+        assistant.config, ollama=replace(assistant.config.ollama, small_model=small)
+    )
+    reply = assistant.handle_input("What is gravity?")
     assert reply.error == "resource_guard" and server.starts == 0
 
 

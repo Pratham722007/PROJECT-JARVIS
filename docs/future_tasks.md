@@ -13,7 +13,6 @@ These were tested with stand-ins only. They need you at the laptop:
 
 | Task | What is missing |
 | :--- | :--- |
-| Answers when memory is low | The switch is ready but off. It needs a small AI model, which is a free download you decided against for now. Its memory use must then be measured. |
 | Your calendar in "what do I have today" | Your calendar's private address in `config/local.toml`. |
 | Interrupting JARVIS while it speaks | A test with your loudspeakers, because JARVIS may hear itself. The setting exists and is off. |
 

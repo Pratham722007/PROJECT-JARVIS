@@ -6,6 +6,24 @@ Double-click `start_jarvis_background.bat`, or run:
 ```
 Add `--muted` to start with the microphone closed. Only one JARVIS can listen at a time.
 
+## The screen
+A small bar sits above the taskbar and shows what JARVIS is doing. The wave follows your voice while it listens.
+
+| Say or click | What happens |
+| :--- | :--- |
+| "maximize yourself" or the arrows | The big round display opens |
+| "minimize yourself" or the arrows | Back to the small bar |
+| "close yourself" or X | It says "Okay sir, closing" (X is silent), stops what it was doing, and everything disappears: bar, big display, typed window and tray icon |
+| "Hey JARVIS" | The small bar comes back |
+
+- On the big display: keyboard = type to JARVIS, microphone = listen now or unmute, pause = stop or start listening, gear = the menu.
+- Drag it with the mouse to move it. It is back in its usual place after a restart.
+- It never takes the keyboard from the app you are using. The big display may be covered by other windows; "maximize yourself" brings it to the front.
+- While closed it only waits for "Hey JARVIS". Saved reminders, alarms and timers are still spoken, without a window. Starting `start_jarvis_background.bat` again also brings it back.
+- The tray icon stays if the microphone is muted, paused or has a problem, because "Hey JARVIS" cannot be heard then.
+- "Close yourself" does not end JARVIS. To end it, say "Hey JARVIS" and choose "Exit JARVIS" in the menu.
+- It is drawn with Windows' own graphics. The resting bar uses no processor time; the big display used about 0.5 % while waiting and 1.7 % while listening.
+
 ## The tray icon
 The symbol, colour and tooltip change with the state. If the microphone is open, the tooltip says so. Windows may hide new icons behind the `^` arrow; drag it out to keep it visible.
 
@@ -19,7 +37,7 @@ The symbol, colour and tooltip change with the state. If the microphone is open,
 | Grey, two bars or a slash | Paused or muted: microphone closed |
 | Red `!` | Problem; it retries by itself |
 
-Click it for the JARVIS window. Right-click for: listen now, stop speaking, cancel, stop everything, pause, mute, status, Start with Windows, exit. **Ctrl+Alt+J** stops everything.
+Click it to show the screen. Right-click for: type to JARVIS, show or close the screen, listen now, stop speaking, cancel, stop everything, pause, mute, status, Start with Windows, exit. **Ctrl+Alt+J** stops everything.
 
 ## What runs at once and what asks
 Control is on when JARVIS starts. Installed apps, tabs, volume, searches, music, writing text, approved websites and approved folders run as soon as you say them. See [everyday commands](everyday_commands.md).
@@ -40,7 +58,7 @@ run_everyday_actions = false
 When Windows locks or sleeps, JARVIS closes the microphone, stops talking, drops waiting actions and turns live control off. After unlocking it listens again only if it was listening before. Control comes back if it was on when you locked. After "stop" or Ctrl+Alt+J it stays off until you type `/control on`.
 
 ## Start with Windows
-Off by default. The tray menu adds or removes one shortcut in your own Startup folder, which also appears in Task Manager > Startup apps. No registry change, service or administrator rights.
+Switched on for the owner on 2026-12-29. "Start with Windows" in the menu adds or removes one shortcut in your own Startup folder, which also appears in Task Manager > Startup apps. No registry change, service or administrator rights.
 
 ## If something goes wrong
 - **Microphone unplugged or changed:** it retries after 2, 5, 15, then every 30 seconds, and follows a new Windows default microphone.

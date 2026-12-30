@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
+import pytest
 
 from jarvis.core.assistant import JarvisAssistant
 from jarvis.core.config import load_config
@@ -97,14 +99,18 @@ def _ram_gib(gib: float) -> MemorySnapshot:
     )
 
 
-def test_arithmetic_succeeds_at_3_56_gib_and_ollama_offline_zero_llm_calls() -> None:
-    cfg = load_config(env={})
+@pytest.mark.parametrize(("small", "free_gib"), [("", 3.56), ("tiny", 2.9)])
+def test_arithmetic_succeeds_when_memory_is_low_and_ollama_offline_zero_llm_calls(
+    small: str, free_gib: float
+) -> None:
+    base = load_config(env={})
+    cfg = replace(base, ollama=replace(base.ollama, small_model=small))
     ai = _CapturingAI()
     ai.online = False
     assistant = JarvisAssistant(
         cfg,
         ai_provider=ai,  # type: ignore[arg-type]
-        memory_reader=lambda: _ram_gib(3.56),
+        memory_reader=lambda: _ram_gib(free_gib),
     )
 
     r1 = assistant.handle_input("What is 17 multiplied by 23?")
@@ -116,7 +122,8 @@ def test_arithmetic_succeeds_at_3_56_gib_and_ollama_offline_zero_llm_calls() -> 
     assert r2.text == "23"
     assert ai.calls == 0
 
-    # Open-ended question at 3.56 GiB is blocked by 4.00 GiB guard & not added to history.
+    # An open question is blocked and not added to history: under 4 GiB without a small model,
+    # under 3 GiB with one.
     ai.online = True
     r3 = assistant.handle_input("Who was Albert Einstein?")
     assert r3.error == "resource_guard"

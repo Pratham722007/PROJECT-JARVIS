@@ -24,12 +24,16 @@ class FakeTray:
     def __init__(self, **callbacks: Any) -> None:
         self.callbacks = callbacks
         self.states: list[RuntimeState] = []
+        self.visible = True
 
     def start(self) -> bool:
         return True
 
     def set_state(self, state: RuntimeState) -> None:
         self.states.append(state)
+
+    def set_visible(self, visible: bool) -> None:
+        self.visible = visible
 
     def stop(self) -> None:
         return None

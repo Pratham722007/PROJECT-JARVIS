@@ -41,7 +41,9 @@ class TTSController:
         backend: TTSProvider | None = None,
         player: AudioPlayer | None = None,
         memory_snapshot_fn: Callable[[], Any] | None = None,
+        respell: Callable[[str], str] = lambda text: text,
     ) -> None:
+        self._respell = respell  # Spells names the way the voice should say them.
         self.config = tts_config
         self.performance_config = performance_config
         self._backend = backend
@@ -84,7 +86,9 @@ class TTSController:
         if not allowed:
             return False
         try:
-            clip = self._backend.synthesize(prepare_text_for_speech(text), speed=self.speed)
+            clip = self._backend.synthesize(
+                self._respell(prepare_text_for_speech(text)), speed=self.speed
+            )
         except Exception as exc:
             logger.info("Could not prepare a fixed phrase: %s", exc)
             return False
@@ -231,7 +235,7 @@ class TTSController:
 
             self._set_state(TTSState.SYNTHESIZING)
             try:
-                clip = self._backend.synthesize(phrase, speed=self.speed)
+                clip = self._backend.synthesize(self._respell(phrase), speed=self.speed)
             except Exception as exc:
                 with self._lock:
                     self._last_error = str(exc)

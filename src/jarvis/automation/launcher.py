@@ -9,10 +9,12 @@ Guarantees:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import unquote, urlparse
@@ -21,6 +23,7 @@ from jarvis.automation.catalog import APPROVED_APP_SPECS, resolve_trusted_execut
 from jarvis.automation.results import ActionStatus, ExecutionResult
 from jarvis.automation.targets import enumerate_approved_windows
 from jarvis.browser.registry import validate_approved_url
+from jarvis.files.finder import SCRIPTS, runs_when_opened
 
 _EDITORS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
@@ -162,19 +165,115 @@ def _titles_for_process(process_name: str) -> list[str]:
     return titles
 
 
-def _open_explorer_folders() -> list[str]:
-    """Return folder paths currently shown by File Explorer (memory only)."""
+def _explorer_windows() -> list[tuple[str, int]]:
+    """(folder, window) for each folder File Explorer shows now (memory only)."""
     try:
+        import pythoncom
         import win32com.client
 
-        paths: list[str] = []
-        for win in win32com.client.Dispatch("Shell.Application").Windows():
-            url = str(getattr(win, "LocationURL", "") or "")
-            if url.lower().startswith("file:///"):
-                paths.append(os.path.normcase(os.path.normpath(unquote(url[8:]))))
-        return paths
+        pythoncom.CoInitialize()  # Spoken requests are handled on another thread.
+        try:
+            found: list[tuple[str, int]] = []
+            for win in win32com.client.Dispatch("Shell.Application").Windows():
+                url = str(getattr(win, "LocationURL", "") or "")
+                if url.lower().startswith("file:///"):
+                    path = os.path.normcase(os.path.normpath(unquote(url[8:])))
+                    found.append((path, int(getattr(win, "HWND", 0) or 0)))
+            return found
+        finally:
+            win = None
+            pythoncom.CoUninitialize()
     except Exception:
         return []
+
+
+def _open_explorer_folders() -> list[str]:
+    """Return folder paths currently shown by File Explorer (memory only)."""
+    return [path for path, _ in _explorer_windows()]
+
+
+def open_folder_now(last: Path | None) -> Path | None:
+    """The folder the owner is looking at in File Explorer, else `last` (memory only).
+
+    One Explorer window can hold several tabs. Its title names the tab that is in front.
+    """
+    shown = _explorer_windows()
+    if not shown:
+        return last
+    try:
+        import win32gui
+
+        front = win32gui.GetForegroundWindow()
+        title = win32gui.GetWindowText(front).lower()
+    except Exception:
+        front, title = 0, ""
+    want = os.path.normcase(os.path.normpath(str(last))) if last is not None else ""
+    in_front = [p for p, h in shown if h == front]
+    named = [
+        p for p in in_front
+        if (f"({p[:2]})" in title if len(p) <= 3 else title.startswith(os.path.basename(p)))
+    ]
+    for group in (named, in_front, [p for p, _ in shown]):
+        if want and want in group:
+            return last
+        if len(set(group)) == 1:
+            return Path(group[0]).resolve()
+    return last
+
+
+# Terminals and folder windows can carry a file's name in their title without showing it.
+_NOT_A_VIEWER = frozenset({
+    "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow", "mintty",
+    "CabinetWClass",
+})
+
+
+def _windows_showing(path: Path) -> dict[int, str]:
+    """Windows whose title, or address bar in a browser, names this file (memory only)."""
+    try:
+        import win32gui
+
+        found: dict[int, str] = {}
+        stem = re.compile(rf"(?<!\w){re.escape(path.stem)}(?!\w)", re.IGNORECASE)
+
+        def _look(hwnd: int, _: object) -> bool:
+            if win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd) not in _NOT_A_VIEWER:
+                title = win32gui.GetWindowText(hwnd)
+                if stem.search(title):
+                    found[hwnd] = title
+            return True
+
+        win32gui.EnumWindows(_look, None)
+        if path.suffix.lower() in _BROWSER_FILES:  # A PDF's tab may show another title.
+            for app_id in ("chrome", "edge"):
+                for win in enumerate_approved_windows(app_id=app_id):
+                    if win.window_state != "minimized" and win.hwnd not in found:
+                        shown = unquote(_read_browser_frame(win.hwnd)[0])
+                        if shown.lower().endswith(path.name.lower()):
+                            found[win.hwnd] = shown
+        return found
+    except Exception:
+        return {}
+
+
+_BROWSER_FILES = frozenset({
+    ".pdf", ".html", ".htm", ".svg", ".xml", ".json", ".webp", ".mhtml", ".txt",
+})
+
+
+def _start_file(path: str) -> None:
+    """Open a file with the app Windows uses for it, as a double-click does."""
+    os.startfile(path)
+
+
+def _raise_window(hwnd: int) -> None:
+    """Bring a window that was just opened to the front, without any key press."""
+    from jarvis.automation.windows import RealWindowsAdapter
+
+    try:
+        RealWindowsAdapter()._issue_focus_once(hwnd)
+    except OSError:
+        pass
 
 
 class LauncherProtocol(Protocol):
@@ -183,6 +282,7 @@ class LauncherProtocol(Protocol):
     def open_url(self, app_id: str, url: str) -> ExecutionResult: ...
     def open_folder(self, path: Path, label: str) -> ExecutionResult: ...
     def open_text_file(self, path: Path, label: str) -> ExecutionResult: ...
+    def open_file(self, path: Path, label: str) -> ExecutionResult: ...
     def open_workspace(self, path: Path, label: str) -> ExecutionResult: ...
 
 
@@ -193,11 +293,14 @@ class RealLauncher:
         self,
         *,
         popen: Callable[..., Any] = subprocess.Popen,
+        opener: Callable[[str], None] = _start_file,
+        raiser: Callable[[int], None] = _raise_window,
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], None] = time.sleep,
         verify_timeout_s: float = 8.0,
     ) -> None:
         self._popen = popen
+        self._opener, self._raiser = opener, raiser
         self._clock = clock
         self._sleeper = sleeper
         self._verify_timeout_s = verify_timeout_s
@@ -277,10 +380,67 @@ class RealLauncher:
     def open_folder(self, path: Path, label: str) -> ExecutionResult:
         exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
         want = os.path.normcase(os.path.normpath(str(path)))
-        return self._finish(
+        res = self._finish(
             "open_folder", [str(exe), str(path)], lambda: want in _open_explorer_folders(),
             f"Opened folder '{label}' in File Explorer.",
             f"Asked File Explorer to open '{label}', but could not verify its window.",
+        )
+        if res.status is ActionStatus.VERIFIED:
+            hwnd = next((h for p, h in reversed(_explorer_windows()) if p == want and h), 0)
+            if hwnd:
+                self._raiser(hwnd)
+        return res
+
+    def open_file(self, path: Path, label: str) -> ExecutionResult:
+        """Open a file as a double-click does. Nothing that would run a program is started:
+        scripts are shown as text, programs and shortcuts are shown in their folder."""
+        action = "open_file"
+        if not path.is_file():
+            return ExecutionResult(
+                ActionStatus.FAILED, action, f"{label} is not there any more.",
+                error_code="not_found",
+            )
+        if path.suffix.lower() in SCRIPTS:
+            res = self.open_text_file(path, label)
+            note = " I show scripts as text and never run them."
+            return replace(res, action=action, message=res.message + note)
+        if runs_when_opened(path):
+            exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
+            folder = os.path.normcase(os.path.normpath(str(path.parent)))
+            return self._finish(
+                action, [str(exe), f"/select,{path}"], lambda: folder in _open_explorer_folders(),
+                f"{label} is a program or shortcut, so I did not start it. I opened its folder.",
+                f"{label} is a program or shortcut, so I did not start it. I asked File Explorer "
+                "to show its folder.",
+            )
+        before = _windows_showing(path)
+        try:
+            self._opener(str(path))
+        except OSError as exc:
+            none = getattr(exc, "winerror", 0) == 1155
+            return ExecutionResult(
+                ActionStatus.FAILED, action,
+                f"No app on this laptop opens {path.suffix} files." if none
+                else f"Windows could not open {label}.", error_code="launch_failed",
+            )
+        shown: dict[int, str] = {}
+        start = self._clock()
+
+        def _open_now() -> bool:
+            now = _windows_showing(path)
+            new = {h: t for h, t in now.items() if before.get(h) != t}
+            # It may have been open already. Then no new window comes.
+            shown.update(new or (now if self._clock() - start > 2.5 else {}))
+            return bool(shown)
+
+        ok, verify_ms = self._poll(_open_now)
+        if ok:
+            self._raiser(next(iter(shown)))
+        return ExecutionResult(
+            ActionStatus.VERIFIED if ok else ActionStatus.UNVERIFIED, action,
+            f"Opened {label}." if ok else
+            f"I asked Windows to open {label}, but I could not see its window. Please look at the "
+            "screen.", dispatched=True, verify_ms=verify_ms,
         )
 
     def open_text_file(self, path: Path, label: str) -> ExecutionResult:

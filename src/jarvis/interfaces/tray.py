@@ -94,6 +94,8 @@ class PresenceTracker:
 _WM_TRAY = 0x0400 + 20
 _WM_STATE = _WM_TRAY + 1
 _WM_HOTKEY = 0x0312
+_CLASS = "JarvisTray"
+_SHOW_MESSAGE = "JARVIS-show-yourself"
 _WM_POWER = 0x0218
 _WM_SESSION = 0x02B1
 _WM_ENDSESSION = 0x0016
@@ -120,6 +122,8 @@ class TrayIcon:
         self._want_hotkey = hotkey
         self.hotkey_ready = False
         self._state = S.STARTING
+        self._visible = True
+        self._added = False
         self._hwnd = 0
         self._icons: dict[RuntimeState, int] = {}
         self._ready = threading.Event()
@@ -130,9 +134,17 @@ class TrayIcon:
         return self._ready.wait(5.0) and bool(self._hwnd)
 
     def set_state(self, state: RuntimeState) -> None:
+        self._state = state
+        self._update()
+
+    def set_visible(self, visible: bool) -> None:
+        """Take the icon away or bring it back. The stop key and lock notices keep working."""
+        self._visible = visible
+        self._update()
+
+    def _update(self) -> None:
         import win32gui
 
-        self._state = state
         if self._hwnd:
             win32gui.PostMessage(self._hwnd, _WM_STATE, 0, 0)
 
@@ -154,8 +166,9 @@ class TrayIcon:
 
         try:
             self._taskbar_created = win32gui.RegisterWindowMessage("TaskbarCreated")
+            self._show_me = win32gui.RegisterWindowMessage(_SHOW_MESSAGE)
             wc = win32gui.WNDCLASS()
-            wc.lpszClassName = f"JarvisTray{id(self)}"
+            wc.lpszClassName = f"{_CLASS}{id(self)}"
             wc.lpfnWndProc = self._on_message
             atom = win32gui.RegisterClass(wc)
             hwnd = win32gui.CreateWindow(atom, "JARVIS", 0, 0, 0, 0, 0, 0, 0, 0, None)
@@ -163,7 +176,7 @@ class TrayIcon:
             if self._want_hotkey:
                 self.hotkey_ready = _register_hotkey(hwnd)
             self._hwnd = hwnd
-            self._show(win32gui.NIM_ADD)
+            self._show()
         except Exception as exc:
             logger.warning("The tray icon could not start: %s", exc)
             self._ready.set()
@@ -187,13 +200,20 @@ class TrayIcon:
             self._icons[self._state] = create(None, 32, 32, 1, 32, bytes(128), pixels) or 0
         return self._icons[self._state]
 
-    def _show(self, how: int) -> None:
+    def _show(self) -> None:
         import win32gui
 
+        if not self._visible:
+            if self._added:
+                self._added = False
+                win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self._hwnd, 0))
+            return
+        how = win32gui.NIM_MODIFY if self._added else win32gui.NIM_ADD
         tip = f"JARVIS: {LOOKS[self._state][0]}"[:127]
         flags = win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP
         try:
             win32gui.Shell_NotifyIcon(how, (self._hwnd, 0, flags, _WM_TRAY, self._icon(), tip))
+            self._added = True
         except win32gui.error as exc:
             logger.info("Tray icon update failed: %s", exc)
 
@@ -204,9 +224,12 @@ class TrayIcon:
 
         try:
             if msg == _WM_STATE:
-                self._show(win32gui.NIM_MODIFY)
+                self._show()
             elif msg == self._taskbar_created:  # Explorer restarted.
-                self._show(win32gui.NIM_ADD)
+                self._added = False
+                self._show()
+            elif msg == self._show_me:  # JARVIS was started a second time.
+                self._on_open()
             elif msg == _WM_TRAY and lparam == win32con.WM_LBUTTONUP:
                 self._on_open()
             elif msg == _WM_TRAY and lparam == win32con.WM_RBUTTONUP:
@@ -221,7 +244,11 @@ class TrayIcon:
                 self._on_end()
             elif msg == win32con.WM_CLOSE:
                 win32ts.WTSUnRegisterSessionNotification(hwnd)
-                win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (hwnd, 0))
+                self._visible = False
+                try:
+                    self._show()
+                except win32gui.error:
+                    logger.info("The tray icon was already gone.")
                 self._hwnd = 0
                 win32gui.DestroyWindow(hwnd)
             elif msg == win32con.WM_DESTROY:
@@ -233,29 +260,56 @@ class TrayIcon:
         return 1 if msg == _WM_POWER else 0
 
     def _popup(self, hwnd: int) -> None:
-        import win32con
-        import win32gui
+        show_menu(hwnd, self._menu())
 
-        items = list(self._menu())
-        menu = win32gui.CreatePopupMenu()
-        for number, item in enumerate(items, start=1):
-            if item is None:
-                win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
-                continue
-            flags = win32con.MF_STRING
-            flags |= win32con.MF_GRAYED if item.action is None else 0
-            flags |= win32con.MF_CHECKED if item.checked else 0
-            win32gui.AppendMenu(menu, flags, number, item.text)
-        x, y = win32gui.GetCursorPos()
-        win32gui.SetForegroundWindow(hwnd)  # Needed so the menu closes when you click away.
-        chosen = win32gui.TrackPopupMenu(
-            menu, win32con.TPM_RETURNCMD | win32con.TPM_NONOTIFY, x, y, 0, hwnd, None
-        )
-        win32gui.PostMessage(hwnd, win32con.WM_NULL, 0, 0)
-        win32gui.DestroyMenu(menu)
-        item = items[chosen - 1] if chosen else None
-        if item is not None and item.action is not None:
-            item.action()
+
+def show_running_copy() -> bool:
+    """Ask a JARVIS that already runs in the background to show itself."""
+    import win32gui
+
+    found: list[int] = []
+    win32gui.EnumWindows(
+        lambda hwnd, _: found.append(hwnd)
+        if win32gui.GetClassName(hwnd).startswith(_CLASS) else None, None,
+    )
+    if found:
+        win32gui.PostMessage(found[0], win32gui.RegisterWindowMessage(_SHOW_MESSAGE), 0, 0)
+    return bool(found)
+
+
+def show_menu(
+    hwnd: int, menu_items: Sequence[MenuItem | None], *, give_back: bool = False
+) -> None:
+    """Show a menu at the mouse and run the choice. `give_back` returns the keyboard after it."""
+    import win32con
+    import win32gui
+
+    items = list(menu_items)
+    menu = win32gui.CreatePopupMenu()
+    for number, item in enumerate(items, start=1):
+        if item is None:
+            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+            continue
+        flags = win32con.MF_STRING
+        flags |= win32con.MF_GRAYED if item.action is None else 0
+        flags |= win32con.MF_CHECKED if item.checked else 0
+        win32gui.AppendMenu(menu, flags, number, item.text)
+    x, y = win32gui.GetCursorPos()
+    before = win32gui.GetForegroundWindow()
+    win32gui.SetForegroundWindow(hwnd)  # Needed so the menu closes when you click away.
+    chosen = win32gui.TrackPopupMenu(
+        menu, win32con.TPM_RETURNCMD | win32con.TPM_NONOTIFY, x, y, 0, hwnd, None
+    )
+    win32gui.PostMessage(hwnd, win32con.WM_NULL, 0, 0)
+    win32gui.DestroyMenu(menu)
+    if give_back and before and win32gui.GetForegroundWindow() == hwnd:
+        try:
+            win32gui.SetForegroundWindow(before)
+        except win32gui.error:
+            logger.info("The window in front before the menu could not come back.")
+    item = items[chosen - 1] if chosen else None
+    if item is not None and item.action is not None:
+        item.action()
 
 
 def _register_hotkey(hwnd: int) -> bool:

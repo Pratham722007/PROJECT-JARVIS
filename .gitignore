@@ -43,6 +43,10 @@ pip-wheel-metadata/
 # Runtime data and benchmark outputs (keep placeholders)
 data/*
 !data/.gitkeep
+
+# The owner's personal details, wherever the file is put (config/profile.example.toml is made up)
+profile.toml
+personal.json
 benchmarks/*
 !benchmarks/.gitkeep
 

@@ -305,10 +305,12 @@ def _claimed_by_other(exe: str, spec: AppSpec, specs: Iterable[AppSpec]) -> bool
 
 def window_belongs_to(
     spec: AppSpec, *, window_id: str, process_id: str, exe: str, title: str,
-    specs: Iterable[AppSpec] = (),
+    specs: Iterable[AppSpec] = (), window_class: str = "",
 ) -> bool:
     """Does this window belong to that Start menu app? Pure, so tests need no desktop."""
     wanted = spec.app_user_id.lower()
+    if wanted == "microsoft.windows.explorer":  # Listed without a program file.
+        return window_class == "CabinetWClass" and ntpath.basename(exe).lower() == "explorer.exe"
     if window_id:
         if window_id.lower() == wanted:
             return True
