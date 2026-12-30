@@ -416,6 +416,11 @@ class OllamaClient(AIProvider):
             raise OllamaUnavailableError(
                 f"Lost connection to local Ollama server at {self.base_url}."
             ) from exc
+        except (AttributeError, ValueError) as exc:
+            # Cancelling closes the connection, and Python's reader can then trip over it.
+            if effective_cancel.is_set():
+                raise OllamaCancelledError("Generation was cancelled.") from exc
+            raise
         finally:
             with self._conn_lock:
                 if self._active_conn is conn:

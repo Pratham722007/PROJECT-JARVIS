@@ -11,6 +11,7 @@ from __future__ import annotations
 import difflib
 import re
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from jarvis.personal.words import content_words, to_you
 logger = get_logger("personal.profile")
 
 FILE_NAME = "profile.toml"
+_ACCOUNT_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 MAX_FACTS = 60
 MAX_FACT = 300
 MAX_AI_NOTES = 900  # About 250 of the 2048 tokens the local AI can hold.
@@ -65,6 +67,9 @@ class Profile:
     sounds_like: str = ""  # A spelling that makes the voice say the name well.
     people: tuple[str, ...] = ()
     facts: tuple[Fact, ...] = ()
+    chrome: tuple[tuple[str, str], ...] = ()  # (what the owner calls it, its account)
+    chats: tuple[tuple[str, str], ...] = ()  # (what the owner calls it, its name in WhatsApp)
+    classroom: str = ""  # The Chrome profile in which Classroom always opens.
     problem: str = ""
 
     def spoken(self, text: str) -> str:
@@ -134,6 +139,11 @@ def _text(raw: Any, limit: int = 60) -> str:
     return re.sub(r"\s+", " ", raw).strip(" .")[:limit] if isinstance(raw, str) else ""
 
 
+def _pairs(raw: Any, ok: Callable[[str], bool] = bool) -> tuple[tuple[str, str], ...]:
+    rows = raw.items() if isinstance(raw, dict) else ()
+    return tuple((_text(k), _text(v)) for k, v in rows if _text(k) and ok(_text(v)))[:30]
+
+
 def load_profile(path: Path) -> Profile:
     """Read the file. A missing one is normal; a damaged one is reported, never fatal."""
     try:
@@ -158,12 +168,20 @@ def load_profile(path: Path) -> Profile:
         city=_text(raw.get("city")), sounds_like=_text(raw.get("name_sounds_like")),
         people=tuple(filter(None, map(_text, people)))[:20] if isinstance(people, list) else (),
         facts=tuple(facts),
+        chrome=_pairs(raw.get("chrome_profiles"), lambda v: bool(_ACCOUNT_RE.fullmatch(v))),
+        chats=_pairs(raw.get("whatsapp_chats")),
+        classroom=_text(raw.get("classroom_profile")),
     )
 
 
 def with_names(config: JarvisConfig, profile: Profile) -> JarvisConfig:
     """Let speech recognition expect the owner's people, so their names are spelled right."""
-    if not profile.people or not config.speech.english_prompt:
+    chats = [k for k, _ in profile.chats if k.lower() not in {p.lower() for p in profile.people}]
+    names = [*profile.people, *chats][:12]
+    accounts = [k.upper() if len(k) <= 4 else k for k, _ in profile.chrome][:6]
+    if not (names or accounts) or not config.speech.english_prompt:
         return config
-    hint = f"Write to {', '.join(profile.people)}. {config.speech.english_prompt}"
+    hint = f"Write to {', '.join(names)}. " if names else ""
+    hint += f"Switch to {' profile, '.join(accounts)} profile. " if accounts else ""
+    hint += config.speech.english_prompt
     return replace(config, speech=replace(config.speech, english_prompt=hint[:400]))

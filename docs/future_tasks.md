@@ -1,12 +1,12 @@
 # What JARVIS should learn next
 
-Updated on 2026-12-29. The first list on this page (reminders, page control, weather, WhatsApp, Hindi and more) has been built. See [everyday_commands.md](everyday_commands.md) for what you can say.
+Updated on 2026-12-30. The first list on this page (reminders, page control, weather, WhatsApp, Hindi and more) has been built. See [everyday_commands.md](everyday_commands.md) for what you can say.
 
 ## Built, but not proven yet
 These were tested with stand-ins only. They need you at the laptop:
 
-1. **WhatsApp**: write to yourself or a friend who knows, then "send it".
-2. **Closing apps, "send it" in the AI apps, save, copy, paste and undo, next song, lock**, in your real apps.
+1. **WhatsApp messages**: opening chats works. Write to yourself or a friend who knows and say "send it".
+2. **Closing apps, "send it" in the AI apps, save, copy, paste and undo, lock**, in your real apps.
 3. **Your own voice**: Hindi, dictation, and `scripts\verify_phase7.py --mode live-suite`.
 
 ## Waiting for you

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -26,7 +27,15 @@ def _set_default(monkeypatch: pytest.MonkeyPatch, cls: type, **defaults: object)
 @pytest.fixture(autouse=True)
 def _never_touch_the_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests never read the real Start menu, start a program, press a key or reach Word."""
-    from jarvis.automation import apps, desktop, launcher, windows, writer
+    from jarvis.automation import (
+        app_remote,
+        apps,
+        chrome_profiles,
+        desktop,
+        launcher,
+        windows,
+        writer,
+    )
     from jarvis.files import finder
 
     def _refuse(*_a: object, **_k: object) -> None:
@@ -43,10 +52,21 @@ def _never_touch_the_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(windows.RealWindowsAdapter, "_issue_close", _refuse)
     monkeypatch.setattr(writer, "_send", _refuse)
+    monkeypatch.setattr(writer, "press_control", _refuse)
+    _set_default(monkeypatch, app_remote.RealAppRemote, popen=_refuse)
+    _set_default(monkeypatch, chrome_profiles.RealChromeProfiles, popen=_refuse, front=lambda: None)
+    monkeypatch.setattr(chrome_profiles, "user_data_folder", lambda: Path("no-such-folder"))
     for name in ("_lock_windows", "_apply_brightness", "_place", "_invoke"):
         monkeypatch.setattr(desktop, name, _refuse)
     monkeypatch.setattr(desktop.RealDesktop, "_grab", _refuse)
     monkeypatch.setattr(writer, "_message", _refuse)
+
+
+@pytest.fixture(autouse=True)
+def _never_touch_the_owners_running_jarvis(monkeypatch: pytest.MonkeyPatch) -> None:
+    from jarvis.interfaces import tray
+
+    monkeypatch.setattr(tray, "_CLASS", "JarvisTestTray")
 
 
 @pytest.fixture(autouse=True)

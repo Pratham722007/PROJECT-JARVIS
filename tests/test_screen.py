@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -276,3 +277,49 @@ def test_starting_it_again_brings_it_back(bench: Bench, monkeypatch: Any) -> Non
     asked: list[bool] = []
     monkeypatch.setattr(background, "show_running_copy", lambda: asked.append(True) or True)
     assert bench.app.run() == 0 and asked == [True]
+
+
+@pytest.mark.parametrize(("updated", "ends", "ended", "shown"), [
+    (True, True, 1, 0),  # The old version makes room and the new one starts.
+    (True, False, 1, 0),  # It does not close: say so, never force it.
+    (False, True, 0, 1),  # The same version: it only shows itself.
+])
+def test_starting_it_after_an_update_replaces_the_old_version(
+    bench: Bench, monkeypatch: Any, updated: bool, ends: bool, ended: int, shown: int
+) -> None:
+    from jarvis.interfaces import background
+
+    log: list[str] = []
+    running = [True]
+
+    def _end() -> bool:
+        log.append("end")
+        running[0] = not ends
+        return ends
+
+    monkeypatch.setattr(background, "already_listening", lambda: running[0])
+    monkeypatch.setattr(background, "running_copy_started", lambda: 100.0)
+    monkeypatch.setattr(background, "changed_since", lambda started, _root: updated)
+    monkeypatch.setattr(background, "end_running_copy", _end)
+    monkeypatch.setattr(background, "show_running_copy", lambda: log.append("show") or True)
+    monkeypatch.setattr(background, "_refuse", lambda text: log.append(text) or 1)
+    monkeypatch.setattr(bench.app.tray, "start", lambda: log.append("started") or False)
+    bench.app.run()
+    assert log.count("end") == ended and log.count("show") == shown
+    assert ("started" in log) == (updated and ends)
+    if updated and not ends:
+        assert "Exit JARVIS" in log[-1]
+
+
+def test_an_update_is_noticed_by_the_files_time(tmp_path: Path) -> None:
+    from jarvis.runtime.lifecycle import changed_since
+
+    code = tmp_path / "src" / "jarvis" / "deep" / "x.py"
+    code.parent.mkdir(parents=True)
+    code.write_text("")
+    os.utime(code, (1000, 1000))
+    assert changed_since(999, tmp_path) and not changed_since(1001, tmp_path)
+    saved = tmp_path / "data" / "personal.json"
+    saved.parent.mkdir()
+    saved.write_text("{}")  # A saved reminder is not an update.
+    assert not changed_since(1001, tmp_path)

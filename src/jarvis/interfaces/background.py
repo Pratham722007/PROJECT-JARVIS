@@ -15,9 +15,16 @@ from jarvis.core.logging_config import get_logger
 from jarvis.interfaces.cli import _CliSessionState
 from jarvis.interfaces.control_window import ControlWindow, WindowModel
 from jarvis.interfaces.screen import HIDDEN, Screen
-from jarvis.interfaces.tray import LOOKS, MenuItem, TrayIcon, show_running_copy
+from jarvis.interfaces.tray import (
+    LOOKS,
+    MenuItem,
+    TrayIcon,
+    end_running_copy,
+    running_copy_started,
+    show_running_copy,
+)
 from jarvis.personal.profile import Profile
-from jarvis.runtime.lifecycle import StartWithWindows, already_listening
+from jarvis.runtime.lifecycle import StartWithWindows, already_listening, changed_since
 from jarvis.runtime.state import RuntimeState
 
 logger = get_logger("interfaces.background")
@@ -173,6 +180,14 @@ class BackgroundApp:
 
     def run(self, *, muted: bool = False) -> int:
         muted = muted or self.config.background.start_muted
+        started = running_copy_started() if already_listening() else 0.0
+        if started and changed_since(started, self.config.project_root):
+            # The owner started JARVIS after an update: the old version makes room for it.
+            if not end_running_copy():
+                return _refuse(
+                    "An older JARVIS is still running and did not close. Choose Exit JARVIS in "
+                    "its menu, then start it again."
+                )
         if already_listening():
             if show_running_copy():
                 return 0  # It was only closed, so it shows itself again.

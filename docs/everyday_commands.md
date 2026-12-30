@@ -61,7 +61,9 @@ Say "Hey JARVIS", wait for "Yes, sir?", then speak normally. Extra words such as
 | :--- | :--- |
 | Page (Chrome, Edge) | "scroll down", "go to the bottom", "go back", "refresh" |
 | Tabs | "close this tab", "reopen the closed tab", "switch to the Gmail tab" |
-| Songs | "next song", "previous song" |
+| Songs | "next song", "previous song", "shuffle on", "repeat this song", "like this song" |
+| Your playlists | "go to my playlist", "play my workout playlist", "play my liked songs" |
+| Chrome profiles | "switch to work profile", "open Gmail in college profile", "search exam dates in college profile" |
 | YouTube | "play the first video", "pause the video", "play the video" |
 | Volume and brightness | "set volume to 40", "make the screen darker", "brightness 70" |
 | Windows | "put Chrome on the left and Word on the right", "take a screenshot", "show my screenshots", "lock the laptop" |
@@ -91,14 +93,47 @@ Say "Hey JARVIS", wait for "Yes, sir?", then speak normally. Extra words such as
   ```
   JARVIS only reads it. Without it, "what do I have today" lists your reminders.
 
+### Chrome profiles
+The names come from `[chrome_profiles]` in `data/profile.toml`: what you say = the account that profile is signed in with. `config/profile.example.toml` shows the form.
+
+- If Classroom, Gmail, Drive or another Google page is in front, "switch to work profile" opens the same site there. Otherwise it brings that profile's window to the front, or opens one.
+- While one of these profiles is in front, "open Gmail" or another Google site stays in it.
+- JARVIS opens the site's start page. For Classroom it can go further, see below.
+
+### Google Classroom
+"Open Classroom" always opens in the profile named by `classroom_profile` in `data/profile.toml`, whatever is in front. "Open Classroom in work profile" still opens another one.
+
+| What | Examples |
+| :--- | :--- |
+| A subject | "open machine learning classroom", "open DS lab in Classroom" |
+| Its classwork or people | "show the assignments of DS lab", "open people in DS lab" |
+| An assignment | "open lab 5 of DS lab", "open the latest assignment of machine learning" |
+| Its files | "download lab 5 of DS lab"; with the assignment open: "open the file", "download it" |
+| Your work | "show my pending assignments", "show my missing assignments" |
+
+- While Classroom is in front, "open machine learning" and "open lab 5" are enough.
+- Short forms work: "ML lab", "HCI". If several names fit, JARVIS asks which one.
+- Files go to that profile's download folder and are not opened. Up to 10 files at once. Google Docs, Sheets and Slides are saved as Word, Excel and PowerPoint files. Videos, web links and programs are skipped, and JARVIS says so.
+- If Chrome is set to ask where to save each file, JARVIS cannot finish the download.
+- JARVIS never submits, comments, or marks anything as done.
+
+### New chats and projects
+"Create a new chat in ChatGPT", "new chat in Gemini", "open Claude and start a new chat", "create a new project called Garden in Claude". Without a name JARVIS asks what to call it. With the app in front you can leave its name out.
+
+- ChatGPT and Claude make a project. In Gemini this is called a notebook. In the Antigravity IDE a new window opens, because a project there is a folder you choose.
+- "Antigravity" always means the Antigravity IDE when it is installed.
+- Nothing is sent. The new project is created in your account with that app.
+
 ## WhatsApp
+"Open Ravi in WhatsApp" searches the name and opens the first chat, nothing more. While WhatsApp is in front, "open Ravi" is enough. Chats listed under `[whatsapp_chats]` in `data/profile.toml` open from anywhere, also under a nickname. Write the chat's name there exactly as WhatsApp shows it, in the same letters (Hindi letters if it is saved in Hindi).
+
 Say "write to Mom on WhatsApp: I will be late". JARVIS writes it and reads it back. Only a separate "send it" within 5 minutes sends it. The name must be exactly the one WhatsApp shows, otherwise nothing is written.
 
 ## Hindi and mixed Hindi-English
 "Chrome kholo", "gaana bajao", "awaaz kam karo", "neeche scroll karo", "Delhi ka mausam kaisa hai", "shaam 6 baje yaad dilana medicine lena". For Hindi speech say "Hindi mode" first, and "English mode" to go back. Answers stay in English.
 
 ## Not tried in real use yet
-Opening a drive was confirmed by you; other files and folders were found on the real drives but not yet opened on your screen. Tested only with stand-ins: WhatsApp, closing apps, "send it", save/copy/paste/undo, next and previous song, lock, reopening a tab, dictation and Hindi with a real voice, and a real calendar. Page, tab, YouTube and side-by-side control were tried in separate test browsers. Watch the screen the first time you use each one.
+Opening a drive was confirmed by you; other files and folders were found on the real drives but not yet opened on your screen. Tested only with stand-ins: WhatsApp messages, creating a Gemini notebook, a new Antigravity window, "like this song", closing apps, "send it", save/copy/paste/undo, lock, reopening a tab, dictation and Hindi with a real voice, and a real calendar. Page, tab, YouTube and side-by-side control were tried in separate test browsers. Watch the screen the first time you use each one.
 
 ## Good to know
 - After each answer JARVIS listens for 60 seconds, so you can go on without "Hey JARVIS". Then it says "Standing by, sir." From that moment, say "Hey JARVIS" first.

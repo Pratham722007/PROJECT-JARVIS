@@ -33,7 +33,10 @@ _EDITORS: tuple[tuple[str, tuple[str, ...]], ...] = (
             r"%ProgramFiles%\Microsoft VS Code\Code.exe",
         ),
     ),
-    ("Antigravity", (r"%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe",)),
+    (
+        "Antigravity IDE",
+        (r"%LOCALAPPDATA%\Programs\Antigravity IDE\Antigravity IDE.exe",),
+    ),
 )
 
 
@@ -467,7 +470,7 @@ class RealLauncher:
         if editor is None:
             return ExecutionResult(
                 ActionStatus.UNSUPPORTED, "open_workspace",
-                "No supported editor (VS Code or Antigravity) was found.",
+                "No supported editor (VS Code or Antigravity IDE) was found.",
             )
         name, exe = editor
         return self._finish(

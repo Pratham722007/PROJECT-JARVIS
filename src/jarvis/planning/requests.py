@@ -27,7 +27,10 @@ from jarvis.personal.reminders import ReminderClock
 from jarvis.personal.store import PersonalStore
 from jarvis.personal.when import say_day, say_time, say_when, take_when
 from jarvis.personal.words import content_words, to_you
+from jarvis.planning.app_requests import AppRequests
+from jarvis.planning.hindi import to_english
 from jarvis.planning.open_files import OpenFiles
+from jarvis.planning.planner import is_allowed_plan
 from jarvis.planning.spoken import (
     PROMPT_APPS,
     WINDOW_KINDS,
@@ -39,7 +42,7 @@ from jarvis.planning.spoken import (
     tidy,
 )
 from jarvis.planning.workflow import WorkflowReply
-from jarvis.runtime.phrases import SILENT
+from jarvis.runtime.phrases import SILENT, parse_screen_command
 from jarvis.skills.quiz import MAX_QUESTIONS, Quiz
 
 Reply = WorkflowReply | None
@@ -62,7 +65,8 @@ _SECRET_RE = re.compile(
     r"\b(?:passwords?|passcode|pin|otp|cvv|(?:card|account|aadhaar|aadhar|pan) number)\b",
     re.IGNORECASE,
 )
-_ASKED_RE = re.compile(r"^\W*(?:please\s+|jarvis\W+)*(?:can|could|would|will)\s+(?:you|we)\b",
+_ASKED_RE = re.compile(r"^\W*(?:please\s+|jarvis\W+)*(?:(?:can|could|would|will)\s+(?:you|we)|"
+                       r"(?:what|which)\s+(?:assignments?|home\s?works?))\b",
                        re.IGNORECASE)
 
 # (method, asks for something to be done, pattern). The first match wins.
@@ -285,6 +289,12 @@ def _core(text: str) -> list[str]:
     return list(dict.fromkeys(re.sub(r"\s+", " ", c.replace("’", "'")) for c in both if c))
 
 
+_QUESTION_START_RE = re.compile(
+    r"(?:what|who|whom|whose|when|where|why|how|which|is|are|was|were|do|does|did|can|could|"
+    r"would|will|should|tell me|explain)\b", re.IGNORECASE,
+)
+
+
 class EverydayRequests:
     """Recognizes one new request and answers it. Returns None when it is something else."""
 
@@ -296,6 +306,8 @@ class EverydayRequests:
         desktop: DesktopProtocol | None = None,
         messenger: MessengerProtocol | None = None,
         files: OpenFiles | None = None,
+        remote: Any = None,
+        profiles: Any = None,
         now: Callable[[], datetime] = datetime.now,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -310,6 +322,11 @@ class EverydayRequests:
         self.messenger = messenger or RealWhatsApp(windows, stopped=lambda: self._halted)
         self.clock = ReminderClock(self.store, self._remind_now, now=now)
         self.files = files or OpenFiles(session, clock=clock)
+        self.apps = AppRequests(
+            session, self._propose, messenger=self.messenger, remote=remote, profiles=profiles,
+            song=self._song, is_request=self._is_request, clock=clock,
+            stopped=lambda: self._halted,
+        )
         self.dictating = ""  # The place dictated text goes to, "" when dictation is off.
         self.quiz: Quiz | None = None
         self._quiz_until = 0.0
@@ -350,6 +367,7 @@ class EverydayRequests:
     def end_modes(self) -> None:
         self.dictating, self.quiz, self._question = "", None, None
         self.files.forget()
+        self.apps.forget()
 
     def back_from_lock(self) -> None:
         held, self._held = self._held, []
@@ -396,7 +414,21 @@ class EverydayRequests:
             when, left = take_when(said, self._now(), morning=kind == "alarm")
             if self._clock() <= until and when is not None and not left:
                 return self._save_reminder(kind, about, when, source, False)
-        return self.files.answer(said, source)
+        return self.apps.answer(text, source) or self.files.answer(said, source)
+
+    def _is_request(self, text: str) -> bool:
+        """Would JARVIS act on this, or is it only a few words, such as a name?"""
+        text = to_english(text) or text
+        return bool(
+            _QUESTION_START_RE.match(text)
+            or parse_screen_command(text)
+            or self.session.assistant.router.route(text).intent.value != "question"
+            or self._shortcut_for(text) is not None
+            or self.match(text)
+            or self.apps.match(_core(text))
+            or self.session.get_everyday().understand(text)
+            or is_allowed_plan(strip_request_wrapper(text))
+        )
 
     def match(self, text: str) -> tuple[str, bool, re.Match[str]] | None:
         for core in _core(text):
@@ -411,6 +443,11 @@ class EverydayRequests:
         shortcut = self._shortcut_for(text)
         if shortcut is not None:
             return self._run_shortcut(shortcut, source, force_simulate)
+        asked = not text.strip().endswith("?") or bool(_ASKED_RE.match(text))
+        if asked:
+            self._halted = False
+            if done := self.apps.handle(_core(text), source, force_simulate):
+                return done
         found = self.match(text)
         if found is None:
             return (
@@ -1434,6 +1471,7 @@ class EverydayRequests:
             return None
         if _SECRET_RE.search(words):
             return WorkflowReply("I do not write passwords, codes or card and account numbers.")
+        contact = self.apps.chat_name(contact)  # "Mom" may have another name in WhatsApp.
         contact = contact[:1].upper() + contact[1:]
         words = words[:1].upper() + words[1:]
         app_id = self.session.get_everyday().apps.find("whatsapp").app_id
@@ -1464,7 +1502,7 @@ class EverydayRequests:
         if place:
             return None
         contact, words, _ = draft
-        if m["c"] and squash(m["c"]) != squash(contact):
+        if m["c"] and squash(self.apps.chat_name(m["c"])) != squash(contact):
             return WorkflowReply(f"The message I wrote is for {contact}. Nothing was sent.")
         everyday = self.session.get_everyday()
         front = everyday._front_place()

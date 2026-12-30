@@ -491,12 +491,14 @@ class RealDesktop:
         )
 
     def change_song(self, step: int, player: WindowIdentity | None) -> ExecutionResult:
-        """The keyboard's own next and previous track keys. Windows sends them to the player."""
+        """Spotify's own button, or the keyboard's track key when Spotify is not open."""
         action = "media_control"
+        which = "next" if step > 0 else "previous"
+        if player is not None and (done := self._press_in_player(which, player)) is not None:
+            return done
         before = self._title(player.hwnd) if player else ""
         if not keys.press(_VK_NEXT if step > 0 else _VK_PREVIOUS):
             return self._no(action, "Windows did not accept the key.", "refused")
-        which = "next" if step > 0 else "previous"
         if player is None:
             return self._result(
                 action, ActionStatus.UNVERIFIED, f"I pressed the {which} track key."
@@ -513,6 +515,35 @@ class RealDesktop:
             action, ActionStatus.UNVERIFIED,
             "I pressed the previous track key. Spotify may have started the same song again."
             if step < 0 else "I pressed the next track key, but the song did not change.",
+        )
+
+    def _press_in_player(self, which: str, player: WindowIdentity) -> ExecutionResult | None:
+        """The button also works when a video in Chrome would take the key. None: not found."""
+        from jarvis.automation.app_remote import RealAppRemote
+
+        remote = RealAppRemote(self._windows, clock=self._clock, sleeper=self._sleep,
+                               stopped=self._stopped)
+        before = remote.now_playing(player.hwnd)
+        button = remote.player_button(player.hwnd, which)
+        if button is None or not before:
+            return None
+
+        def _new() -> str:
+            now = remote.now_playing(player.hwnd)
+            if not now or now == before:
+                return ""
+            self._sleep(0.5)  # For a moment it shows the new title with the old singer.
+            return now if remote.now_playing(player.hwnd) == now else ""
+
+        # The first press on "previous" may only start the same song again.
+        for wait in (7.0,) if which == "next" else (2.5, 7.0):
+            if not keys.press_control(button):
+                break
+            if now := self._until(_new, wait, 0.25):
+                return self._result("media_control", ActionStatus.VERIFIED, f"This is {now}.")
+        return self._result(
+            "media_control", ActionStatus.UNVERIFIED,
+            f"I pressed {which} in Spotify, but the song did not change.",
         )
 
     # --- Screen ----------------------------------------------------------------------------

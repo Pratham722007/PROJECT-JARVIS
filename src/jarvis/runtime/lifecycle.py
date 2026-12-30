@@ -52,6 +52,21 @@ def already_listening() -> bool:
     return False
 
 
+def changed_since(started: float, root: Path) -> bool:
+    """Was JARVIS updated, or its settings edited, after this moment?"""
+    files = [
+        root / "main.py", *(root / "src" / "jarvis").rglob("*.py"),
+        *(root / "config").glob("*.toml"), root / "data" / "profile.toml",
+    ]
+    for file in files:
+        try:
+            if file.stat().st_mtime > started:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def startup_folder() -> Path:
     """The owner's own Startup folder. Its entries appear in Task Manager > Startup apps."""
     from win32com.shell import shell, shellcon

@@ -65,3 +65,6 @@ Switched on for the owner on 2026-12-29. "Start with Windows" in the menu adds o
 - **Little free memory:** listening, time, battery, sums and commands still work. AI questions get a short spoken explanation. An AI conversation needs about 3 GiB; if less than 2 GiB is free when it ends, JARVIS unloads the AI model, so the next AI question starts slowly.
 - **A crash:** Windows frees the single-copy lock, so you can start it again.
 - Details without any conversation text are in `logs/jarvis.log`.
+
+## After an update
+Run `start_jarvis_background.bat` again. If JARVIS or its settings changed since the running copy started, that copy is asked to exit and the new one takes its place. It is never forced; if it does not close, a message says so. If nothing changed, the running copy only shows itself.

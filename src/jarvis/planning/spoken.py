@@ -144,6 +144,8 @@ _PLACE_NAMES: dict[str, str] = {
     "openai": "chatgpt", "claude": "claude", "cloud": "claude", "claud": "claude",
     "clod": "claude", "clawed": "claude", "clode": "claude", "claudeai": "claude",
     "antigravity": "antigravity", "googleantigravity": "antigravity",
+    "antigravityide": "antigravity", "antigravityid": "antigravity",
+    "googleantigravityide": "antigravity",
     "antigravty": "antigravity", "gemini": "gemini", "googlegemini": "gemini",
     "jemini": "gemini", "geminy": "gemini", "jiminy": "gemini", "geminiai": "gemini",
     "google": "google", "googlesearch": "google", "theweb": "google", "web": "google",
@@ -154,7 +156,8 @@ _PLACE = (
     r"(?:note\s?pa[dt]|not pad|notes|(?:ms |microsoft )?word(?: document)?|(?:google )?ch?rome?|"
     r"crow|browser|(?:microsoft )?edge|spotif[yi]|you\s?tube|yt|chat\s?gp?[bt]?t|chat\s?gp|gpt|"
     r"open ai|cha[rd] ?gpt|jat ?gpt|chat ?jpt|claude(?: ai)?|cloud|claud|clod|clawed|clode|"
-    r"(?:google )?anti[\s-]?gravi?ty|(?:google )?(?:gemini|jemini|geminy|jiminy)(?: ai)?|"
+    r"(?:google )?anti[\s-]?gravi?ty(?: (?:ide|id|i d e))?|"
+    r"(?:google )?(?:gemini|jemini|geminy|jiminy)(?: ai)?|"
     r"google(?: search)?|the web|web|the internet|internet|online|wikipedia|github)"
 )
 PLACE_RE = re.compile(rf"\b{_PLACE}\b", re.IGNORECASE)

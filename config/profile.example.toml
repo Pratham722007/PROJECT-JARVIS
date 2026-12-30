@@ -10,6 +10,21 @@ name_sounds_like = ""         # Optional: a spelling that makes the voice say yo
 city = "Pune"                 # Your home, also used for the weather
 people = ["Ravi"]             # Names JARVIS should recognize when you say them
 
+# Google Classroom always opens in this Chrome profile (a name from chrome_profiles below).
+classroom_profile = "college"
+
+# Chrome profiles: what you call it = the account that profile is signed in with.
+# Then say "switch to work profile" or "open Classroom in college profile".
+[chrome_profiles]
+work = "asha@example.com"
+college = "asha.student@example.edu"
+
+# WhatsApp: what you call a chat = its name in WhatsApp. These open from anywhere: "open bro".
+# Any other chat: "open Ravi in WhatsApp".
+[whatsapp_chats]
+bro = "Ravi Example"
+trek = "Trek Group"
+
 # fact: a sentence in your own words.  asks: words in a question that it answers.
 # ai = false keeps it out of the notes for the local AI (it can still be asked for).
 [[about]]

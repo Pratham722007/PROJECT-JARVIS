@@ -161,6 +161,26 @@ def wake_controls(hwnd: int) -> None:
         ctypes.windll.user32.SendMessageTimeoutW(page, 0x003D, 0, 1, 0x0002, 500, None)
 
 
+def press_control(element: Any) -> bool:
+    """Press a button, link or menu button without the mouse. False when it accepts none."""
+    from pywinauto.uia_defines import get_elem_interface
+
+    for name, press_it in (
+        ("Invoke", lambda p: p.Invoke()), ("ExpandCollapse", lambda p: p.Expand()),
+        ("Toggle", lambda p: p.Toggle()), ("LegacyIAccessible", lambda p: p.DoDefaultAction()),
+    ):
+        try:
+            pattern = get_elem_interface(element, name)
+        except Exception:
+            continue  # It is not that kind of control.
+        try:
+            press_it(pattern)
+            return True
+        except Exception:
+            return False  # It may have been pressed, so nothing else is tried.
+    return False
+
+
 def element_text(element: Any) -> str:
     from pywinauto.uia_defines import get_elem_interface
 
@@ -508,7 +528,15 @@ class RealTextWriter:
         hits = uia.ElementFromHandle(hwnd).FindAll(
             _SUBTREE, uia.CreatePropertyCondition(_UIA_CONTROL_TYPE, kind)
         )
-        return [hits.GetElement(i) for i in range(hits.Length)]
+        found: dict[Any, Any] = {}
+        for i in range(hits.Length):  # WhatsApp lists the same control many times over.
+            element = hits.GetElement(i)
+            try:
+                key: Any = tuple(element.GetRuntimeId())
+            except Exception:
+                key = i
+            found.setdefault(key, element)
+        return list(found.values())
 
     def _notepad_box(self, hwnd: int) -> Any | None:
         boxes = self._boxes(hwnd, (_UIA_DOCUMENT, _UIA_EDIT))

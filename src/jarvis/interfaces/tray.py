@@ -263,8 +263,8 @@ class TrayIcon:
         show_menu(hwnd, self._menu())
 
 
-def show_running_copy() -> bool:
-    """Ask a JARVIS that already runs in the background to show itself."""
+def _running_copy() -> int:
+    """The tray window of a JARVIS that already runs in the background, or 0."""
     import win32gui
 
     found: list[int] = []
@@ -272,9 +272,51 @@ def show_running_copy() -> bool:
         lambda hwnd, _: found.append(hwnd)
         if win32gui.GetClassName(hwnd).startswith(_CLASS) else None, None,
     )
-    if found:
-        win32gui.PostMessage(found[0], win32gui.RegisterWindowMessage(_SHOW_MESSAGE), 0, 0)
-    return bool(found)
+    return found[0] if found else 0
+
+
+def show_running_copy() -> bool:
+    """Ask a JARVIS that already runs in the background to show itself."""
+    import win32gui
+
+    if hwnd := _running_copy():
+        win32gui.PostMessage(hwnd, win32gui.RegisterWindowMessage(_SHOW_MESSAGE), 0, 0)
+    return bool(hwnd)
+
+
+def running_copy_started() -> float:
+    """When the background JARVIS was started (seconds since 1970), or 0.0 if there is none."""
+    import psutil
+    import win32process
+
+    try:
+        if hwnd := _running_copy():
+            pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+            return float(psutil.Process(pid).create_time())
+    except Exception as exc:
+        logger.info("Could not look at the running JARVIS: %s", type(exc).__name__)
+    return 0.0
+
+
+def end_running_copy(timeout: float = 15.0) -> bool:
+    """Ask the background JARVIS to exit by itself, as Windows does at sign-out. Never forced."""
+    import psutil
+    import win32gui
+    import win32process
+
+    hwnd = _running_copy()
+    if not hwnd:
+        return True
+    try:
+        running = psutil.Process(win32process.GetWindowThreadProcessId(hwnd)[1])
+        win32gui.PostMessage(hwnd, _WM_ENDSESSION, 1, 0)
+        running.wait(timeout)  # Until its microphone, stop key and icon are free again.
+    except psutil.NoSuchProcess:
+        return True
+    except Exception as exc:
+        logger.warning("The running JARVIS did not end: %s", type(exc).__name__)
+        return False
+    return True
 
 
 def show_menu(

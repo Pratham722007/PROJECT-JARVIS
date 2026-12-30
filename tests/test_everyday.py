@@ -61,7 +61,7 @@ def apps() -> InstalledApps:
 @pytest.mark.parametrize(("spoken", "name"), [
     ("word", "Word"), ("ms word", "Word"), ("power point", "PowerPoint"), ("Whats App", "WhatsApp"),
     ("the telegram app", "Telegram"), ("vs code", "Visual Studio Code"), ("cloud", "Claude"),
-    ("chat gpt", "ChatGPT"), ("gemini", "Google Gemini"), ("anti gravity", "Antigravity"),
+    ("chat gpt", "ChatGPT"), ("gemini", "Google Gemini"), ("anti gravity", "Antigravity IDE"),
     ("antigravity ide", "Antigravity IDE"), ("vlc", "VLC media player"), ("crow", "Google Chrome"),
     ("telegran", "Telegram"), ("notepad", "Notepad"), ("cmd", "Command Prompt"),
 ])

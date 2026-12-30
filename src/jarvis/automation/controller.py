@@ -48,6 +48,8 @@ EVERYDAY_ACTIONS = frozenset({
     "save_personal", "page_control", "close_tab", "reopen_tab", "switch_tab", "media_control",
     "set_volume", "set_brightness", "arrange_windows", "take_screenshot", "lock_computer",
     "edit_command", "write_message", "send_message", "open_file",
+    # Asked for by the owner on 2026-12-30.
+    "open_classroom", "download_file", "switch_profile", "open_chat", "new_chat", "new_project",
 })
 
 

@@ -40,6 +40,19 @@ All notable changes to PROJECT JARVIS will be documented in this file.
 - "B drive" is a usual mishearing of "D drive" and opens D, which JARVIS says.
 - Fixed: File Explorer windows were never recognized, so opening it waited 15 seconds and reported that it could not verify the window.
 
+### Added at the owner's request on 2026-12-30: more control inside apps
+- Chrome profiles by name, also for Classroom, Gmail, Drive and other Google sites (`automation/chrome_profiles.py`). The accounts stand only in the private `data/profile.toml`.
+- Spotify: own playlists, liked songs, shuffle, repeat and "like this song". Next and previous use Spotify's own buttons and name the new song (`automation/app_remote.py`).
+- "Open Ravi in WhatsApp" searches the name and opens the first chat.
+- New chats in ChatGPT, Claude, Gemini and the Antigravity IDE; new projects in ChatGPT and Claude.
+- "Antigravity" means the Antigravity IDE.
+- Fixed: WhatsApp listed its search box 80 times, so JARVIS could not have used it for messages either.
+- Fixed: starting JARVIS again after an update only showed the old version that was still running. The old one is now asked to exit, never forced, and the new one starts (`runtime/lifecycle.py`, `interfaces/tray.py`).
+- Google Classroom always opens in one chosen profile (`classroom_profile` in `data/profile.toml`). Subjects, classwork, assignments and to-do lists open by name, and an assignment's files can be downloaded (`automation/classroom.py`).
+- Fixed: WhatsApp chats did not open. After one search the search box has no name, the old results stay for a moment, and WhatsApp is slow just after it starts.
+- Fixed: cancelling an AI answer halfway could end in an error (`ai/ollama_client.py`).
+- Tried live: two WhatsApp chats (5 of 5), subjects and assignments in Classroom, one downloaded PDF, profile switching, Classroom in two profiles, playlist, shuffle, repeat, 8 of 8 song changes, a new chat in all four AI apps, one project each in ChatGPT and Claude.
+
 ### Added at the owner's request on 2026-12-29: the JARVIS screen
 - Background mode shows a small bar above the taskbar and, after "maximize yourself", a big round display (`interfaces/screen.py`, `screen_art.py`). "Close yourself" answers "Okay sir, closing", cancels everything in progress and hides both, the typed window and the tray icon at once; "Hey JARVIS" brings the bar back. No new packages.
 - JARVIS starts with Windows on the owner's laptop, through the existing Startup shortcut.

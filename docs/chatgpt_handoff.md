@@ -1,4 +1,4 @@
-# PROJECT JARVIS: what is done so far (2026-12-29)
+# PROJECT JARVIS: what is done so far (2026-12-30)
 
 This file tells another assistant, such as ChatGPT, what JARVIS can do today. "Built" does not mean "proven": section 4 says what was really tried.
 
@@ -7,7 +7,7 @@ This file tells another assistant, such as ChatGPT, what JARVIS can do today. "B
 - You say "Hey JARVIS", it answers "Yes, sir?", and you speak normally. Typing the same sentences works too.
 - Speech, voice and AI run on the laptop. There are no paid services and no cloud AI. Only searches, websites, weather, news and an optional calendar use the internet.
 - It runs in a terminal, or in the background with an icon next to the clock.
-- It is written in Python 3.12, about 30,000 lines, with 938 automatic tests.
+- It is written in Python 3.12, about 30,000 lines, with 1,091 automatic tests.
 - Phases 1 to 7 are built, plus many everyday commands added on 2026-12-29.
 
 | Part | What is used |
@@ -47,6 +47,9 @@ If several files fit, it asks which one. Programs and scripts are never started 
 | Control the open page in Chrome or Edge | "scroll down", "go back", "refresh" |
 | Control tabs | "close this tab", "switch to the Gmail tab", "reopen the closed tab" |
 | Play music in Spotify | "play Kesariya on Spotify", "pause the music", "next song" |
+| Spotify playlists, liked songs, shuffle, repeat | "go to my playlist", "shuffle on", "repeat this song" |
+| Switch Chrome profiles, also inside Google Classroom, Gmail and Drive | "switch to work profile", "open Gmail in college profile" |
+| Google Classroom: open a subject, an assignment or the to-do list, and download its files | "open lab 5 of DS lab", "download it" |
 | Control YouTube | "play the first video", "pause the video" |
 
 ### Writing and messages
@@ -57,6 +60,9 @@ If several files fit, it asks which one. Programs and scripts are never started 
 | Long dictation | "start dictation in Word" ... "stop dictation" |
 | Save, copy, paste, undo in Word and Notepad | "save this", "undo that" |
 | Fill the prompt box of ChatGPT, Claude, Gemini or Antigravity | "ask ChatGPT what is gravity" |
+| New chat in ChatGPT, Claude, Gemini or the Antigravity IDE | "create a new chat in ChatGPT" |
+| New project in ChatGPT or Claude | "create a new project called Garden in Claude" |
+| Open a WhatsApp chat by searching its name | "open Ravi in WhatsApp" |
 | Send that prompt, only when told | "send it" |
 | WhatsApp message, sent only after a separate "send it" | "write to Mom on WhatsApp: I will be late" |
 
@@ -109,14 +115,14 @@ Common requests work, such as "Chrome kholo", "gaana bajao" and "awaaz kam karo"
 
 | Level | What |
 | :--- | :--- |
-| **Automatic tests** | 870 of 870 pass, plus 59 of 59 offline Phase 7 checks. They use stand-ins, not the real desktop |
+| **Automatic tests** | 1,091 of 1,091 pass, plus 59 of 59 offline Phase 7 checks. They use stand-ins, not the real desktop |
 | **Confirmed by the owner in daily use** | Giving voice commands directly, and "open D drive" |
-| **Tried live on the laptop** | Opening several apps; searching in Chrome, Edge and YouTube; playing Spotify songs; writing in Notepad, Word, Chrome, ChatGPT, Claude, Gemini and Antigravity; bringing windows to the front (30 of 30) |
+| **Tried live on the laptop** | Opening several apps; searching in Chrome, Edge and YouTube; playing Spotify songs; writing in Notepad, Word, Chrome, ChatGPT, Claude, Gemini and Antigravity; bringing windows to the front (30 of 30); switching Chrome profiles, also with Classroom; Spotify playlist, shuffle, repeat, next and previous song; a new chat in all four AI apps; one new project each in ChatGPT and Claude; opening two WhatsApp chats (5 of 5); Classroom subjects, assignments and to-do list, and one downloaded PDF |
 | **Tried live, Phase 6** | 11 of 11 checks: folders, notes, rename and undo, volume steps, mute, YouTube search, a routine, one voice request |
 | **Tried with the real service or model** | Weather, news, AI conversation (12 of 12), quiz questions, one reminder ringing on time |
 | **Tried in separate test browsers** | Scrolling, back, forward, closing and switching tabs, YouTube videos, side by side. Refresh was pressed, but its effect could not be confirmed |
 | **Partly tried** | Closing apps (two test windows only), brightness (only set to its current level), "open DS in it" (the right folder was found on the real drive, but not yet opened on screen), the small AI model (answers well directly, not yet seen inside the full app) |
-| **Not tried for real yet** | "Send it" in the AI apps, WhatsApp, save/copy/paste/undo, next and previous song, exact volume, lock, reopening a tab, page summaries by voice, dictation and Hindi with a real voice, a real calendar |
+| **Not tried for real yet** | "Send it" in the AI apps, WhatsApp messages, creating a Gemini notebook, "like this song", save/copy/paste/undo, exact volume, lock, reopening a tab, page summaries by voice, dictation and Hindi with a real voice, a real calendar |
 
 Older open item: the Phase 5 tab checks `B03` to `B10` failed in their last live run on 2026-12-28. The cause, bringing the browser to the front, has since been fixed, but those checks were not repeated.
 

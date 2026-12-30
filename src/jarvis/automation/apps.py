@@ -66,6 +66,10 @@ _HEARD_AS: dict[str, str] = {
 }
 
 
+# The owner says the short name and means this app, although another one has exactly that name.
+_MEANS: dict[str, str] = {"antigravity": "antigravityide", "googleantigravity": "antigravityide"}
+
+
 def squash(name: str) -> str:
     """'Whats App' and 'WhatsApp' must compare equal."""
     return re.sub(r"[^a-z0-9+#]", "", name.lower())
@@ -267,6 +271,8 @@ class InstalledApps:
 
     def _exact(self, name: str, entries: list[_Entry]) -> AppMatch:
         key = squash(name)
+        if (meant := _MEANS.get(key)) and any(meant in e.names for e in entries):
+            key = meant
         for alias, app_id in ALIAS_TO_APP_ID.items():
             if squash(alias) == key:
                 return self._one(APPROVED_APP_SPECS[app_id])

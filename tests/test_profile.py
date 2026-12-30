@@ -133,7 +133,8 @@ def test_missing_file_is_normal(tmp_path: Path) -> None:
 def test_names_are_expected_by_speech_recognition(asha: Profile) -> None:
     config = load_config()
     prompt = with_names(config, asha).speech.english_prompt
-    assert prompt.startswith("Write to Ravi. ") and config.speech.english_prompt[:40] in prompt
+    assert prompt.startswith("Write to Ravi, bro, trek. Switch to WORK profile, ")
+    assert config.speech.english_prompt[:40] in prompt
     assert with_names(config, Profile()) is config
 
 
